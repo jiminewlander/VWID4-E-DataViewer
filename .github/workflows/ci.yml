@@ -14,6 +14,11 @@ jobs:
         run: swift test --package-path Packages/ID4Core
       - name: Generate Xcode project
         run: brew install xcodegen && xcodegen generate
+      - name: Upload generated project
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodeproj
+          path: ID4Energy.xcodeproj
       - name: Build app (simulator, unsigned)
         run: |
           xcodebuild build -project ID4Energy.xcodeproj -scheme ID4Energy \
