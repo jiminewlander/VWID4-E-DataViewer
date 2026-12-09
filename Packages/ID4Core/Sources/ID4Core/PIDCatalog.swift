@@ -1,0 +1,104 @@
+import Foundation
+
+/// CAN addressing for one ECU.
+public struct ECUAddress: Codable, Hashable, Sendable {
+    public enum CANProtocol: String, Codable, Sendable {
+        case can11bit500 = "6"   // ATSP6, ISO 15765-4 11-bit 500k
+        case can29bit500 = "7"   // ATSP7, ISO 15765-4 29-bit 500k
+    }
+
+    public var name: String
+    public var proto: CANProtocol
+    /// Request header, hex. 3 digits for 11-bit (e.g. "710"), 8 for 29-bit (e.g. "17FC007B").
+    public var txHeader: String
+    /// Response CAN ID to filter on (ATCRA).
+    public var rxAddress: String
+    /// Some ECUs only answer 0x22 inside the extended session (10 03). Read-only either way.
+    public var needsExtendedSession: Bool
+
+    public init(name: String, proto: CANProtocol, txHeader: String, rxAddress: String, needsExtendedSession: Bool = false) {
+        self.name = name
+        self.proto = proto
+        self.txHeader = txHeader
+        self.rxAddress = rxAddress
+        self.needsExtendedSession = needsExtendedSession
+    }
+}
+
+/// How to turn the bytes after `62 DID DID` into an engineering value.
+/// value = raw * scale + offset
+public struct DIDDecoder: Codable, Hashable, Sendable {
+    public var byteOffset: Int
+    public var length: Int
+    public var signed: Bool
+    public var scale: Double
+    public var offset: Double
+
+    public init(byteOffset: Int = 0, length: Int, signed: Bool = false, scale: Double = 1, offset: Double = 0) {
+        self.byteOffset = byteOffset
+        self.length = length
+        self.signed = signed
+        self.scale = scale
+        self.offset = offset
+    }
+
+    public func decode(_ payload: [UInt8]) -> Double? {
+        guard length > 0, length <= 8, byteOffset >= 0, payload.count >= byteOffset + length else { return nil }
+        var raw: UInt64 = 0
+        for b in payload[byteOffset..<(byteOffset + length)] { raw = (raw << 8) | UInt64(b) }
+        let value: Double
+        if signed {
+            let bits = UInt64(length * 8)
+            let signBit: UInt64 = 1 << (bits - 1)
+            value = raw & signBit != 0 ? Double(Int64(bitPattern: raw | ~((signBit << 1) &- 1))) : Double(raw)
+        } else {
+            value = Double(raw)
+        }
+        return value * scale + offset
+    }
+}
+
+public struct PIDDefinition: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { "\(ecu)-\(did)" }
+    public var field: TelemetryField
+    /// Key into `PIDCatalog.ecus`.
+    public var ecu: String
+    /// 2-byte UDS data identifier, hex ("1E3B").
+    public var did: String
+    public var decoder: DIDDecoder
+    public var pollHz: Double
+    /// false until checked against the car's own display. UI should flag unverified values.
+    public var verified: Bool
+    /// Disabled entries are kept for reference but never polled.
+    public var enabled: Bool
+    public var source: String
+    public var notes: String?
+}
+
+public struct PIDCatalog: Codable, Sendable {
+    public var version: Int
+    public var vehicle: String
+    public var ecus: [String: ECUAddress]
+    public var pids: [PIDDefinition]
+
+    public init(version: Int, vehicle: String, ecus: [String: ECUAddress], pids: [PIDDefinition]) {
+        self.version = version
+        self.vehicle = vehicle
+        self.ecus = ecus
+        self.pids = pids
+    }
+
+    public var enabledPIDs: [PIDDefinition] { pids.filter(\.enabled) }
+
+    public static func load(from data: Data) throws -> PIDCatalog {
+        try JSONDecoder().decode(PIDCatalog.self, from: data)
+    }
+
+    /// Catalog shipped in the bundle. Can be overridden by a user copy in Documents later.
+    public static func bundledMEB() throws -> PIDCatalog {
+        guard let url = Bundle.module.url(forResource: "meb_catalog", withExtension: "json") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try load(from: Data(contentsOf: url))
+    }
+}

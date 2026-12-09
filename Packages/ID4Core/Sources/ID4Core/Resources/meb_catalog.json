@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "vehicle": "VW MEB (ID.4 2021-2023). ALL ENTRIES UNVERIFIED: community-sourced, validate against the car before trusting.",
+  "ecus": {
+    "bms": {
+      "name": "BMS (J840)",
+      "proto": "7",
+      "txHeader": "17FC007B",
+      "rxAddress": "17FE007B",
+      "needsExtendedSession": false
+    },
+    "gateway": {
+      "name": "Gateway (J533)",
+      "proto": "7",
+      "txHeader": "17FC0076",
+      "rxAddress": "17FE0076",
+      "needsExtendedSession": false
+    },
+    "powerdist": {
+      "name": "Power distribution",
+      "proto": "6",
+      "txHeader": "710",
+      "rxAddress": "77A",
+      "needsExtendedSession": true
+    }
+  },
+  "pids": [
+    {
+      "field": "packVoltage", "ecu": "bms", "did": "1E3B",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.25, "offset": 0 },
+      "pollHz": 4, "verified": false, "enabled": true,
+      "source": "community (EVNotify / Car Scanner MEB lists)",
+      "notes": "Expect ~350-410 V on 77 kWh pack."
+    },
+    {
+      "field": "packCurrent", "ecu": "bms", "did": "1E3D",
+      "decoder": { "byteOffset": 0, "length": 4, "signed": false, "scale": 0.01, "offset": -1500 },
+      "pollHz": 4, "verified": false, "enabled": true,
+      "source": "community",
+      "notes": "(raw - 150000) / 100. SIGN CONVENTION UNCONFIRMED: flip scale if regen shows as discharge."
+    },
+    {
+      "field": "socPercent", "ecu": "bms", "did": "028C",
+      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.4, "offset": 0 },
+      "pollHz": 1, "verified": false, "enabled": true,
+      "source": "community",
+      "notes": "BMS raw SoC; dash SoC is a remapped window of this. Compare at a few points."
+    },
+    {
+      "field": "packTempMaxC", "ecu": "bms", "did": "1E0E",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.015625, "offset": -40 },
+      "pollHz": 0.2, "verified": false, "enabled": true,
+      "source": "community", "notes": "Scaling is a guess."
+    },
+    {
+      "field": "packTempMinC", "ecu": "bms", "did": "1E0F",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.015625, "offset": -40 },
+      "pollHz": 0.2, "verified": false, "enabled": true,
+      "source": "community", "notes": "Scaling is a guess."
+    },
+    {
+      "field": "speedKph", "ecu": "gateway", "did": "F40D",
+      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 1, "offset": 0 },
+      "pollHz": 1, "verified": false, "enabled": true,
+      "source": "UDS mirror of OBD PID 0x0D (ISO 27145 F4xx range)", "notes": "May not be exposed on MEB gateway."
+    },
+    {
+      "field": "lowVoltageBattery", "ecu": "gateway", "did": "F442",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.001, "offset": 0 },
+      "pollHz": 0.1, "verified": false, "enabled": true,
+      "source": "UDS mirror of OBD PID 0x42", "notes": null
+    },
+    {
+      "field": "odometerKm", "ecu": "gateway", "did": "295A",
+      "decoder": { "byteOffset": 0, "length": 3, "signed": false, "scale": 1, "offset": 0 },
+      "pollHz": 0.05, "verified": false, "enabled": true,
+      "source": "community", "notes": null
+    },
+    {
+      "field": "outsideTempC", "ecu": "gateway", "did": "2609",
+      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.5, "offset": -50 },
+      "pollHz": 0.1, "verified": false, "enabled": false,
+      "source": "PLACEHOLDER", "notes": "DID unknown. Find via scan before enabling; weather API is the fallback."
+    },
+    {
+      "field": "hvacPowerKW", "ecu": "gateway", "did": "0000",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.001, "offset": 0 },
+      "pollHz": 0.2, "verified": false, "enabled": false,
+      "source": "PLACEHOLDER", "notes": "Climatronic/PTC power DID unknown. Needs discovery on the car."
+    }
+  ]
+}
