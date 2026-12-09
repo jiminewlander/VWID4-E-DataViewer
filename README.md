@@ -7,9 +7,14 @@ Status: **skeleton**. Runs end to end on mock data. Live OBD path is written but
 ## Build
 
 ```sh
-brew install xcodegen
-xcodegen generate            # creates ID4Energy.xcodeproj (gitignored)
-open ID4Energy.xcodeproj     # set your Team in Signing, run on device (BLE needs real hardware)
+open ID4Energy.xcodeproj     # open the PROJECT, not the folder
+```
+
+Pick the **ID4Energy** scheme and an iPhone simulator or your device (not "My Mac"). Set your Team under Signing & Capabilities to run on a phone; BLE needs real hardware.
+
+The project is generated from `project.yml`. After changing it (or adding/removing files), run `brew install xcodegen && xcodegen generate` and commit the result; CI fails if they drift.
+
+```sh
 swift test --package-path Packages/ID4Core   # core logic tests, no simulator needed
 ```
 

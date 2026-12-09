@@ -12,10 +12,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Core package tests
         run: swift test --package-path Packages/ID4Core
-      - name: Generate Xcode project
-        run: brew install xcodegen && xcodegen generate
-      - name: Dump generated project (temporary)
-        run: tar czf - ID4Energy.xcodeproj | base64 | sed 's/^/XCPROJ:/'
+      - name: Check committed Xcode project matches project.yml
+        run: |
+          brew install xcodegen && xcodegen generate
+          git status --porcelain
+          git diff --exit-code || { echo "::error::Run 'xcodegen generate' and commit the result"; exit 1; }
       - name: Build app (simulator, unsigned)
         run: |
           xcodebuild build -project ID4Energy.xcodeproj -scheme ID4Energy \

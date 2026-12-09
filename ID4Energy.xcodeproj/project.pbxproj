@@ -1,0 +1,408 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		051279CA0915C304C8FD29D7 /* ELMSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48DD4C8319B56A961F025777 /* ELMSession.swift */; };
+		09B86A406EDFFDED6CB3B5F3 /* EnergyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E82594A564942BFA933EE158 /* EnergyView.swift */; };
+		10A1A96E178D66EFB482F83B /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9C1094F7C6D6EC253DDA318 /* Theme.swift */; };
+		137A7270CB2DDCAB943908D5 /* OBDLinkTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D86A6D8294DB498CC101731 /* OBDLinkTransport.swift */; };
+		16B01C84542A1174E77B3671 /* OBDVehicleDataSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32FD236DD9376FDCA15CC308 /* OBDVehicleDataSource.swift */; };
+		1793F4A54C7D13C793DB26C1 /* ID4EnergyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B8B32453A6093822D6225C1 /* ID4EnergyApp.swift */; };
+		1EEAD821C395C6B052524951 /* DriveLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE6A4EA83421B75A585E412A /* DriveLogger.swift */; };
+		2B14761871BC722401ADB23E /* DeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9671FD0D7DFFE12C5D4F67A7 /* DeviceView.swift */; };
+		3317E0AD7C3F8199CDD7C91D /* ID4Core in Frameworks */ = {isa = PBXBuildFile; productRef = 6FE18A913B3AD211CD7681AC /* ID4Core */; };
+		7BD39931DFEE6E06330F24C5 /* LiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7914B874B66C62D2FBFA54B9 /* LiveView.swift */; };
+		B5F8E7E4266C6B3EE438E0B6 /* TripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30DC7E823754FF8A3A0CB9B /* TripView.swift */; };
+		FC27E35F112797ED123CB49D /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7F8D957132C726DA29FCCA /* AppModel.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		32FD236DD9376FDCA15CC308 /* OBDVehicleDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OBDVehicleDataSource.swift; sourceTree = "<group>"; };
+		48DD4C8319B56A961F025777 /* ELMSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ELMSession.swift; sourceTree = "<group>"; };
+		4B8B32453A6093822D6225C1 /* ID4EnergyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ID4EnergyApp.swift; sourceTree = "<group>"; };
+		6D7F8D957132C726DA29FCCA /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		6D86A6D8294DB498CC101731 /* OBDLinkTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OBDLinkTransport.swift; sourceTree = "<group>"; };
+		74836FDB7DC41C330A97F4E0 /* ID4Core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ID4Core; path = Packages/ID4Core; sourceTree = SOURCE_ROOT; };
+		7914B874B66C62D2FBFA54B9 /* LiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveView.swift; sourceTree = "<group>"; };
+		9671FD0D7DFFE12C5D4F67A7 /* DeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceView.swift; sourceTree = "<group>"; };
+		C2CB22A2080F42B6308A1759 /* ID4Energy.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ID4Energy.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C9C1094F7C6D6EC253DDA318 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		E82594A564942BFA933EE158 /* EnergyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnergyView.swift; sourceTree = "<group>"; };
+		EE6A4EA83421B75A585E412A /* DriveLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveLogger.swift; sourceTree = "<group>"; };
+		F30DC7E823754FF8A3A0CB9B /* TripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CE337A6C9F6B6759087414A8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3317E0AD7C3F8199CDD7C91D /* ID4Core in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		077B9467757E77F75DD37E62 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				9671FD0D7DFFE12C5D4F67A7 /* DeviceView.swift */,
+				E82594A564942BFA933EE158 /* EnergyView.swift */,
+				7914B874B66C62D2FBFA54B9 /* LiveView.swift */,
+				C9C1094F7C6D6EC253DDA318 /* Theme.swift */,
+				F30DC7E823754FF8A3A0CB9B /* TripView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		135C58D7577713B8E006971D /* App */ = {
+			isa = PBXGroup;
+			children = (
+				3D2A9353CB82D858C29578E0 /* Sources */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		3D2A9353CB82D858C29578E0 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				6D7F8D957132C726DA29FCCA /* AppModel.swift */,
+				4B8B32453A6093822D6225C1 /* ID4EnergyApp.swift */,
+				A6D4427AE735BF92676C2FBB /* BLE */,
+				D9602C15A45B910CF38DAC65 /* Data */,
+				6E61E09E1B9614D00001047B /* Logging */,
+				077B9467757E77F75DD37E62 /* Views */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		550DEF2B81F2ADE988BE361E /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				74836FDB7DC41C330A97F4E0 /* ID4Core */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		6E61E09E1B9614D00001047B /* Logging */ = {
+			isa = PBXGroup;
+			children = (
+				EE6A4EA83421B75A585E412A /* DriveLogger.swift */,
+			);
+			path = Logging;
+			sourceTree = "<group>";
+		};
+		9C165821925040C93A15EC62 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C2CB22A2080F42B6308A1759 /* ID4Energy.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A6D4427AE735BF92676C2FBB /* BLE */ = {
+			isa = PBXGroup;
+			children = (
+				48DD4C8319B56A961F025777 /* ELMSession.swift */,
+				6D86A6D8294DB498CC101731 /* OBDLinkTransport.swift */,
+			);
+			path = BLE;
+			sourceTree = "<group>";
+		};
+		A8A3A381899861CFEA5FAE0B = {
+			isa = PBXGroup;
+			children = (
+				135C58D7577713B8E006971D /* App */,
+				550DEF2B81F2ADE988BE361E /* Packages */,
+				9C165821925040C93A15EC62 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D9602C15A45B910CF38DAC65 /* Data */ = {
+			isa = PBXGroup;
+			children = (
+				32FD236DD9376FDCA15CC308 /* OBDVehicleDataSource.swift */,
+			);
+			path = Data;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		C9546DC9EC27A3FC95AD22C1 /* ID4Energy */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F97822C54F0FBFBC27759425 /* Build configuration list for PBXNativeTarget "ID4Energy" */;
+			buildPhases = (
+				0D233A707E9D8F55714C2C74 /* Sources */,
+				CE337A6C9F6B6759087414A8 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ID4Energy;
+			packageProductDependencies = (
+				6FE18A913B3AD211CD7681AC /* ID4Core */,
+			);
+			productName = ID4Energy;
+			productReference = C2CB22A2080F42B6308A1759 /* ID4Energy.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D6870FCECE01074CE6051E82 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					C9546DC9EC27A3FC95AD22C1 = {
+						DevelopmentTeam = "";
+					};
+				};
+			};
+			buildConfigurationList = 5C18437626633815D875DB4F /* Build configuration list for PBXProject "ID4Energy" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = A8A3A381899861CFEA5FAE0B;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				9C54229653273CE1D99AB122 /* XCLocalSwiftPackageReference "Packages/ID4Core" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 9C165821925040C93A15EC62 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				C9546DC9EC27A3FC95AD22C1 /* ID4Energy */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0D233A707E9D8F55714C2C74 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FC27E35F112797ED123CB49D /* AppModel.swift in Sources */,
+				2B14761871BC722401ADB23E /* DeviceView.swift in Sources */,
+				1EEAD821C395C6B052524951 /* DriveLogger.swift in Sources */,
+				051279CA0915C304C8FD29D7 /* ELMSession.swift in Sources */,
+				09B86A406EDFFDED6CB3B5F3 /* EnergyView.swift in Sources */,
+				1793F4A54C7D13C793DB26C1 /* ID4EnergyApp.swift in Sources */,
+				7BD39931DFEE6E06330F24C5 /* LiveView.swift in Sources */,
+				137A7270CB2DDCAB943908D5 /* OBDLinkTransport.swift in Sources */,
+				16B01C84542A1174E77B3671 /* OBDVehicleDataSource.swift in Sources */,
+				10A1A96E178D66EFB482F83B /* Theme.swift in Sources */,
+				B5F8E7E4266C6B3EE438E0B6 /* TripView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0456F1CB02F17D6BDC00291D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		3369CB74A4F14DDA91E65793 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		5E9AF119DE53CA4677A4F3A4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.jiminewlander.id4energy;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A395329738313362D140D5EB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.jiminewlander.id4energy;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5C18437626633815D875DB4F /* Build configuration list for PBXProject "ID4Energy" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0456F1CB02F17D6BDC00291D /* Debug */,
+				3369CB74A4F14DDA91E65793 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F97822C54F0FBFBC27759425 /* Build configuration list for PBXNativeTarget "ID4Energy" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E9AF119DE53CA4677A4F3A4 /* Debug */,
+				A395329738313362D140D5EB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		9C54229653273CE1D99AB122 /* XCLocalSwiftPackageReference "Packages/ID4Core" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/ID4Core;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		6FE18A913B3AD211CD7681AC /* ID4Core */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ID4Core;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = D6870FCECE01074CE6051E82 /* Project object */;
+}
