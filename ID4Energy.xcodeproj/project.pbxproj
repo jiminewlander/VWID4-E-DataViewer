@@ -19,6 +19,7 @@
 		3317E0AD7C3F8199CDD7C91D /* ID4Core in Frameworks */ = {isa = PBXBuildFile; productRef = 6FE18A913B3AD211CD7681AC /* ID4Core */; };
 		393DB78C51D28298B5198A80 /* LiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E921447353F35B4EEB1E54F /* LiveActivityController.swift */; };
 		7BD39931DFEE6E06330F24C5 /* LiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7914B874B66C62D2FBFA54B9 /* LiveView.swift */; };
+		96C2B2D24A0404E11799D558 /* TripEnergyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B970406F1965360C6AB00E9 /* TripEnergyView.swift */; };
 		B40393E797DC65A888D4B24D /* ID4WidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B5CE5AA2075C97021AB916F /* ID4WidgetsBundle.swift */; };
 		B4C457D8162BBB9FFA0CD878 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BD9247E7DAF9525DA774E4E /* DesignTokens.swift */; };
 		B5F8E7E4266C6B3EE438E0B6 /* TripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30DC7E823754FF8A3A0CB9B /* TripView.swift */; };
@@ -55,6 +56,7 @@
 
 /* Begin PBXFileReference section */
 		32FD236DD9376FDCA15CC308 /* OBDVehicleDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OBDVehicleDataSource.swift; sourceTree = "<group>"; };
+		3B970406F1965360C6AB00E9 /* TripEnergyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripEnergyView.swift; sourceTree = "<group>"; };
 		406B95A3C1EACB80C16C5187 /* ID4Widgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ID4Widgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		48DD4C8319B56A961F025777 /* ELMSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ELMSession.swift; sourceTree = "<group>"; };
 		4B8B32453A6093822D6225C1 /* ID4EnergyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ID4EnergyApp.swift; sourceTree = "<group>"; };
@@ -94,6 +96,7 @@
 				E82594A564942BFA933EE158 /* EnergyView.swift */,
 				7914B874B66C62D2FBFA54B9 /* LiveView.swift */,
 				C9C1094F7C6D6EC253DDA318 /* Theme.swift */,
+				3B970406F1965360C6AB00E9 /* TripEnergyView.swift */,
 				F30DC7E823754FF8A3A0CB9B /* TripView.swift */,
 			);
 			path = Views;
@@ -307,6 +310,7 @@
 				137A7270CB2DDCAB943908D5 /* OBDLinkTransport.swift in Sources */,
 				16B01C84542A1174E77B3671 /* OBDVehicleDataSource.swift in Sources */,
 				10A1A96E178D66EFB482F83B /* Theme.swift in Sources */,
+				96C2B2D24A0404E11799D558 /* TripEnergyView.swift in Sources */,
 				B5F8E7E4266C6B3EE438E0B6 /* TripView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

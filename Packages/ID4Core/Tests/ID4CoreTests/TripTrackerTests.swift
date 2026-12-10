@@ -1,0 +1,76 @@
+import XCTest
+@testable import ID4Core
+
+final class TripTrackerTests: XCTestCase {
+    private let input = TripInput(distanceMi: 100, cruiseMph: 60, outsideTempF: 34, headwindMph: 5,
+                                  hvacKW: 2, hvacOn: true, startSoCPercent: 90)
+    private let est = PhysicsTripEstimator()
+
+    func testProjectionIsLinearFromStartToArrival() {
+        let t = TripTracker(input: input, estimator: est)
+        XCTAssertEqual(t.projectedSoC(atMi: 0), 90, accuracy: 1e-9)
+        XCTAssertEqual(t.projectedSoC(atMi: 100), t.projectedArrivalSoC, accuracy: 1e-9)
+        XCTAssertEqual(t.projectedSoC(atMi: 50), (90 + t.projectedArrivalSoC) / 2, accuracy: 1e-9)
+        XCTAssertEqual(t.projectedSoC(atMi: 500), t.projectedArrivalSoC, accuracy: 1e-9)  // clamped
+    }
+
+    func testOnProjectionGivesZeroDeltaAndUnchangedLiveArrival() {
+        var t = TripTracker(input: input, estimator: est)
+        let perMiKWh = t.projection.totalKWh / 100
+        let t0 = Date(timeIntervalSince1970: 0)
+        t.update(driveDistanceMi: 0, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: 90, at: t0)
+        for mi in 1...40 {
+            let d = Double(mi)
+            t.update(driveDistanceMi: d, driveEnergyKWh: d * perMiKWh, driveHvacKWh: d * 0.03,
+                     socPercent: t.projectedSoC(atMi: d), at: t0.addingTimeInterval(d * 20))
+        }
+        XCTAssertEqual(t.drivenMi, 40, accuracy: 1e-9)
+        XCTAssertEqual(t.deltaVsProjectionPercent, 0, accuracy: 1e-9)
+        XCTAssertEqual(t.adaptationFactor, 1, accuracy: 1e-9)
+        XCTAssertEqual(t.liveArrivalSoC(estimator: est), t.projectedArrivalSoC, accuracy: 1e-6)
+    }
+
+    func testUsingLessThanProjectedRaisesLiveArrival() {
+        var t = TripTracker(input: input, estimator: est)
+        let t0 = Date(timeIntervalSince1970: 0)
+        t.update(driveDistanceMi: 0, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: 90, at: t0)
+        let thrifty = t.projection.totalKWh / 100 * 0.8
+        for mi in 1...50 {
+            let d = Double(mi)
+            t.update(driveDistanceMi: d, driveEnergyKWh: d * thrifty, driveHvacKWh: 0, socPercent: nil,
+                     at: t0.addingTimeInterval(d * 20))
+        }
+        XCTAssertLessThan(t.deltaVsProjectionPercent, 0)
+        XCTAssertLessThan(t.adaptationFactor, 1)
+        XCTAssertGreaterThan(t.liveArrivalSoC(estimator: est), t.projectedArrivalSoC)
+        XCTAssertTrue(t.bands().allSatisfy(\.betterThanProjection))
+    }
+
+    func testCounterResetRebasesInsteadOfGoingBackwards() {
+        var t = TripTracker(input: input, estimator: est)
+        let t0 = Date(timeIntervalSince1970: 0)
+        t.update(driveDistanceMi: 0, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: 90, at: t0)
+        t.update(driveDistanceMi: 10, driveEnergyKWh: 3, driveHvacKWh: 0.3, socPercent: 86, at: t0 + 10)
+        // Reconnect: EnergyModel counters back to 0.
+        t.update(driveDistanceMi: 0, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: 86, at: t0 + 20)
+        t.update(driveDistanceMi: 5, driveEnergyKWh: 1.5, driveHvacKWh: 0.1, socPercent: 84, at: t0 + 30)
+        XCTAssertEqual(t.drivenMi, 15, accuracy: 1e-9)
+        XCTAssertEqual(t.packKWh, 4.5, accuracy: 1e-9)
+        XCTAssertEqual(t.climateKWh, 0.4, accuracy: 1e-9)
+    }
+
+    func testCategoriesSumToPackEnergy() {
+        let s = TripTracker.simulated(input: input, estimator: est, drivenMi: 30)
+        let t = s.tracker
+        XCTAssertGreaterThanOrEqual(t.drivenMi, 30)
+        let actual = t.categories.compactMap(\.actualPercent).reduce(0, +)
+        XCTAssertEqual(actual, t.packKWh / t.usableKWh * 100, accuracy: 1e-9)
+        let projected = t.categories.map(\.projectedPercent).reduce(0, +)
+        XCTAssertEqual(projected, t.projectedConsumedPercent, accuracy: 1e-6)
+        XCTAssertNil(t.categories.first { $0.category == .conditioning }?.actualPercent)
+        XCTAssertGreaterThan(t.categories.first { $0.category == .climate }!.actualPercent!, 0)
+        XCTAssertLessThan(s.endSoCPercent, 90)
+        XCTAssertEqual(t.currentSoCPercent, s.endSoCPercent, accuracy: 0.01)
+        XCTAssertGreaterThan(t.points.count, 100)
+    }
+}

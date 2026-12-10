@@ -25,6 +25,20 @@ struct TripView: View {
             VStack(alignment: .leading, spacing: DS.Space.xl) {
                 ScreenHeader("Trip")
 
+                if let tracker = model.tripTracker {
+                    TripEnergySection(tracker: tracker)
+                    Hairline()
+                    Text("Plan").dsLabel()
+                } else if model.useMock {
+                    Button {
+                        Task { await model.startSimulatedTrip() }
+                    } label: {
+                        Label("Preview with a simulated 98 mi trip", systemImage: "chart.line.downtrend.xyaxis")
+                            .font(DS.Typo.body)
+                    }
+                    .tint(Palette.accent)
+                }
+
                 Card {
                     VStack(alignment: .leading, spacing: DS.Space.l) {
                         weatherRow

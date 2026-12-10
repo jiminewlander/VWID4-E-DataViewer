@@ -62,11 +62,11 @@ public struct PhysicsTripEstimator: TripEstimator {
             whPerMi: i.distanceMi > 0 ? total * 1000 / i.distanceMi : 0,
             durationHours: hours,
             breakdown: [
-                .init(label: "Driving (still air)", kWh: driveStill),
-                .init(label: "Wind", kWh: wind),
-                .init(label: "Cold battery", kWh: cold),
-                .init(label: "Cabin HVAC", kWh: hvac),
-                .init(label: "Accessories", kWh: aux),
+                .init(label: "Driving (still air)", kWh: driveStill, kind: .driving),
+                .init(label: "Wind", kWh: wind, kind: .wind),
+                .init(label: "Cold battery", kWh: cold, kind: .coldBattery),
+                .init(label: "Cabin HVAC", kWh: hvac, kind: .climate),
+                .init(label: "Accessories", kWh: aux, kind: .accessories),
             ],
             uncertaintyPercent: unc,
             isPlaceholder: false
