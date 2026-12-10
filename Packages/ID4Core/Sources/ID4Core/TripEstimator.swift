@@ -41,10 +41,21 @@ public struct TripInput: Sendable, Equatable {
 
 public struct TripEstimate: Sendable, Equatable {
     public struct Line: Sendable, Equatable, Identifiable {
+        /// What the energy goes to, so trip tracking can compare projection vs actual by bucket.
+        public enum Kind: String, Sendable, CaseIterable {
+            case driving, wind, coldBattery, climate, accessories
+        }
         public var id: String { label }
         public var label: String
         public var kWh: Double
-        public init(label: String, kWh: Double) { self.label = label; self.kWh = kWh }
+        public var kind: Kind
+        public init(label: String, kWh: Double, kind: Kind = .driving) {
+            self.label = label; self.kWh = kWh; self.kind = kind
+        }
+    }
+
+    public func kWh(_ kind: Line.Kind) -> Double {
+        breakdown.filter { $0.kind == kind }.map(\.kWh).reduce(0, +)
     }
 
     public var totalKWh: Double
@@ -102,10 +113,10 @@ public struct PlaceholderTripEstimator: TripEstimator {
             whPerMi: i.distanceMi > 0 ? total * 1000 / i.distanceMi : 0,
             durationHours: hours,
             breakdown: [
-                .init(label: "Driving (still air, 60°F+)", kWh: base),
-                .init(label: "Wind", kWh: wind),
-                .init(label: "Cold penalty", kWh: cold),
-                .init(label: "Cabin HVAC", kWh: hvac),
+                .init(label: "Driving (still air, 60°F+)", kWh: base, kind: .driving),
+                .init(label: "Wind", kWh: wind, kind: .wind),
+                .init(label: "Cold penalty", kWh: cold, kind: .coldBattery),
+                .init(label: "Cabin HVAC", kWh: hvac, kind: .climate),
             ],
             uncertaintyPercent: 6,
             isPlaceholder: true

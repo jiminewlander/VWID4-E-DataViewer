@@ -37,6 +37,8 @@ final class AppModel {
     private(set) var drives: [DriveLogger.DriveFile] = []
     /// Trip being tracked on the Live Activity (arrival SoC). nil = show range instead.
     private(set) var activeTrip: TripPlan?
+    /// Projection snapshotted at trip start + actual SoC trace, for the trip energy chart.
+    private(set) var tripTracker: TripTracker?
 
     let catalog: PIDCatalog
     let tripEstimator: any TripEstimator = PhysicsTripEstimator()
@@ -60,9 +62,17 @@ final class AppModel {
     var latest: TelemetrySample { energy.latest }
 
     func start() async {
+        await start(mockStartSoC: nil)
+    }
+
+    private func start(mockStartSoC: Double?) async {
         let src: any VehicleDataSource
         if useMock {
-            src = MockVehicleDataSource(hz: 4, timeScale: 1)
+            if mockStartSoC == nil, activeTrip == nil, UserDefaults.standard.bool(forKey: "demoTrip") {
+                await startSimulatedTrip()   // `-demoTrip YES` at launch (CI screenshots)
+                return
+            }
+            src = MockVehicleDataSource(hz: 4, timeScale: 1, startSoCPercent: mockStartSoC ?? 68)
         } else {
             let obd = OBDVehicleDataSource(catalog: catalog)
             obd.onStats = { [weak self] s in Task { @MainActor in self?.stats = s } }
@@ -103,6 +113,8 @@ final class AppModel {
     private func ingest(_ s: TelemetrySample) async {
         energy.ingest(s)
         activeTrip?.advance(driveDistanceMi: energy.driveDistanceMi)
+        tripTracker?.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
+                            driveHvacKWh: energy.driveHvacKWh, socPercent: latest[.socPercent], at: latest.timestamp)
         liveActivity.update(liveActivityState())
         if loggingEnabled { await logger.log(energy.latest) }
     }
@@ -148,16 +160,39 @@ final class AppModel {
         startLiveActivity()
     }
 
+    /// Starts (or restarts) a tracked trip. Snapshots the projection now; the chart compares against it.
     func startTrip(_ plan: TripPlan) {
         var p = plan
         p.advance(driveDistanceMi: energy.driveDistanceMi)  // baseline only; progress starts at 0
         activeTrip = p
+        var tracker = TripTracker(input: tripInput(for: p, distanceMi: p.distanceMi), estimator: tripEstimator)
+        tracker.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
+                       driveHvacKWh: energy.driveHvacKWh, socPercent: latest[.socPercent], at: latest.timestamp)
+        tripTracker = tracker
         if !liveActivity.isActive { startLiveActivity() }
         liveActivity.update(liveActivityState(), force: true)
     }
 
+    /// Mock mode only: fast-forwards the mock drive 60 mi into a 98 mi trip, then hands off to the
+    /// live mock at the simulated SoC so the chart keeps growing.
+    func startSimulatedTrip(drivenMi: Double = 60) async {
+        guard useMock else { return }
+        await stopSource()
+        energy.resetDrive()
+        let plan = TripPlan(distanceMi: 98, cruiseMph: 65, outsideTempF: 34, headwindMph: 8,
+                            hvacKW: 2.3, hvacOn: true, drivenMi: drivenMi)
+        var input = tripInput(for: plan, distanceMi: plan.distanceMi)
+        input.startSoCPercent = 90
+        input.batteryTempF = Units.cToF(15.5)   // mock pack temp
+        let sim = TripTracker.simulated(input: input, estimator: tripEstimator, drivenMi: drivenMi)
+        activeTrip = plan
+        tripTracker = sim.tracker
+        await start(mockStartSoC: sim.endSoCPercent)
+    }
+
     func endTrip() {
         activeTrip = nil
+        tripTracker = nil
         liveActivity.update(liveActivityState(), force: true)
     }
 
@@ -168,7 +203,10 @@ final class AppModel {
         var arrival: Double?, remaining: Double?, placeholder = true
         if let trip = activeTrip {
             remaining = trip.remainingMi
-            if soc != nil {
+            if let tracker = tripTracker {
+                arrival = tracker.liveArrivalSoC(estimator: tripEstimator)
+                placeholder = tracker.projection.isPlaceholder
+            } else if soc != nil {
                 let est = tripEstimate(distanceMi: trip.remainingMi, cruiseMph: trip.cruiseMph,
                                        outsideTempF: trip.outsideTempF, headwindMph: trip.headwindMph,
                                        hvacKW: trip.hvacKW, hvacOn: trip.hvacOn,
@@ -188,14 +226,28 @@ final class AppModel {
     func tripEstimate(distanceMi: Double, cruiseMph: Double, outsideTempF: Double,
                       headwindMph: Double, hvacKW: Double, hvacOn: Bool,
                       undirectedWindMph: Double = 0) -> TripEstimate {
-        tripEstimator.estimate(TripInput(
+        tripEstimator.estimate(tripInput(distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideTempF,
+                                         headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn,
+                                         undirectedWindMph: undirectedWindMph))
+    }
+
+    func tripInput(for p: TripPlan, distanceMi: Double) -> TripInput {
+        tripInput(distanceMi: distanceMi, cruiseMph: p.cruiseMph, outsideTempF: p.outsideTempF,
+                  headwindMph: p.headwindMph, hvacKW: p.hvacKW, hvacOn: p.hvacOn,
+                  undirectedWindMph: p.undirectedWindMph)
+    }
+
+    func tripInput(distanceMi: Double, cruiseMph: Double, outsideTempF: Double,
+                   headwindMph: Double, hvacKW: Double, hvacOn: Bool,
+                   undirectedWindMph: Double = 0) -> TripInput {
+        TripInput(
             distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideTempF,
             headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn,
             startSoCPercent: latest[.socPercent] ?? 80, usableKWh: usableKWh,
             observedWhPerMi: energy.rollingWhPerMi(miles: 30),
             airDensityRatio: densityRatio(tempF: outsideTempF),
             undirectedWindMph: undirectedWindMph,
-            batteryTempF: latest[.packTempMinC].map(Units.cToF)))
+            batteryTempF: latest[.packTempMinC].map(Units.cToF))
     }
 
     // MARK: Weather
@@ -339,7 +391,8 @@ struct TripPlan: Equatable, Sendable {
     private var lastDriveDistanceMi: Double?
 
     init(distanceMi: Double, cruiseMph: Double, outsideTempF: Double, headwindMph: Double,
-         hvacKW: Double, hvacOn: Bool, undirectedWindMph: Double = 0) {
+         hvacKW: Double, hvacOn: Bool, undirectedWindMph: Double = 0, drivenMi: Double = 0) {
+        self.drivenMi = drivenMi
         self.distanceMi = distanceMi
         self.cruiseMph = cruiseMph
         self.outsideTempF = outsideTempF
