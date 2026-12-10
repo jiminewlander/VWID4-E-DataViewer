@@ -11,8 +11,8 @@ struct EnergyView: View {
         let series = e.series(miles: window)
         let avg = e.rollingWhPerMi(miles: window)
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Energy").font(.largeTitle.bold())
+            VStack(alignment: .leading, spacing: DS.Space.xl) {
+                ScreenHeader("Energy")
 
                 Picker("Window", selection: $window) {
                     Text("10 mi").tag(10.0)
@@ -21,68 +21,78 @@ struct EnergyView: View {
                 }
                 .pickerStyle(.segmented)
 
-                Card(radius: 18) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Wh/mi over distance")
-                            Spacer()
-                            Text("avg \(Fmt.whmi(avg))")
-                        }
-                        .font(.caption).foregroundStyle(Theme.muted)
-
-                        if series.isEmpty {
-                            Text("Drive a bit: the graph fills in every 0.1 mi.")
-                                .font(.footnote).foregroundStyle(Theme.muted)
-                                .frame(maxWidth: .infinity, minHeight: 170)
-                        } else {
-                            Chart {
-                                ForEach(series) { p in
-                                    AreaMark(x: .value("mi ago", -p.distanceAgoMi), y: .value("Wh/mi", p.whPerMi))
-                                        .foregroundStyle(Theme.drive.opacity(0.12))
-                                    LineMark(x: .value("mi ago", -p.distanceAgoMi), y: .value("Wh/mi", p.whPerMi))
-                                        .foregroundStyle(Theme.drive)
-                                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineJoin: .round))
-                                }
-                                if let avg {
-                                    RuleMark(y: .value("avg", avg))
-                                        .foregroundStyle(Theme.accent)
-                                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                                }
-                            }
-                            .chartXScale(domain: -window...0)
-                            .chartXAxisLabel("mi")
-                            .frame(height: 170)
-                        }
-                    }
-                }
-
-                Card(radius: 18) {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text("Projected range").font(.caption).foregroundStyle(Theme.muted)
-                            Text(Fmt.miles(e.projectedRangeMi(windowMi: window)))
-                                .font(.system(size: 40, weight: .bold)).foregroundStyle(Theme.accent).monospacedDigit()
+                // Hero: average over the window, then the graph.
+                VStack(alignment: .leading, spacing: DS.Space.m) {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: DS.Space.xs) {
+                            Text("Average · last \(Fmt.num(window)) mi").dsLabel()
+                            Numeral(value: Fmt.num(avg), unit: "Wh/mi", font: DS.Typo.display)
                         }
                         Spacer()
-                        Text("\(Fmt.num(e.remainingKWh, 1)) kWh left\nat \(Fmt.num(window)) mi avg")
-                            .font(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.trailing)
+                    }
+
+                    if series.isEmpty {
+                        Text("Drive a bit: the graph fills in every 0.1 mi.")
+                            .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
+                            .frame(maxWidth: .infinity, minHeight: 180)
+                    } else {
+                        Chart {
+                            ForEach(series) { p in
+                                AreaMark(x: .value("mi ago", -p.distanceAgoMi), y: .value("Wh/mi", p.whPerMi))
+                                    .foregroundStyle(Palette.consume.opacity(0.06))
+                                LineMark(x: .value("mi ago", -p.distanceAgoMi), y: .value("Wh/mi", p.whPerMi))
+                                    .foregroundStyle(Palette.consume)
+                                    .lineStyle(StrokeStyle(lineWidth: DS.Stroke.chartLine, lineJoin: .round))
+                            }
+                            if let avg {
+                                RuleMark(y: .value("avg", avg))
+                                    .foregroundStyle(Palette.accent)
+                                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                            }
+                        }
+                        .chartXScale(domain: -window...0)
+                        .chartXAxis {
+                            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                                AxisValueLabel().font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
+                            }
+                        }
+                        .chartYAxis {
+                            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
+                                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Palette.hairline)
+                                AxisValueLabel().font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
+                            }
+                        }
+                        .frame(height: 180)
                     }
                 }
 
-                Card(radius: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Where the energy went (this drive, \(Fmt.num(e.driveEnergyKWh, 1)) kWh)")
-                            .font(.caption).foregroundStyle(Theme.muted)
-                        SplitRow(label: "Driving + other", kwh: max(0, e.driveEnergyKWh - e.driveHvacKWh),
-                                 total: e.driveEnergyKWh, color: Theme.drive)
-                        SplitRow(label: "Climate (PTC heat / AC)", kwh: e.driveHvacKWh,
-                                 total: e.driveEnergyKWh, color: Theme.accent)
+                Hairline()
+
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        Text("Projected range").dsLabel()
+                        Numeral(value: Fmt.num(e.projectedRangeMi(windowMi: window)), unit: "mi",
+                                font: DS.Typo.large, color: Palette.accent)
                     }
+                    Spacer()
+                    Text("\(Fmt.num(e.remainingKWh, 1)) kWh left\nat \(Fmt.num(window)) mi avg")
+                        .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
+                        .multilineTextAlignment(.trailing).monospacedDigit()
+                }
+
+                Hairline()
+
+                VStack(alignment: .leading, spacing: DS.Space.l) {
+                    Text("This drive · \(Fmt.num(e.driveEnergyKWh, 1)) kWh").dsLabel()
+                    SplitRow(label: "Driving + other", kwh: max(0, e.driveEnergyKWh - e.driveHvacKWh),
+                             total: e.driveEnergyKWh, color: Palette.consume)
+                    SplitRow(label: "Climate (PTC heat / AC)", kwh: e.driveHvacKWh,
+                             total: e.driveEnergyKWh, color: Palette.accent)
                 }
             }
-            .padding(16)
+            .padding(DS.Space.screen)
         }
-        .background(Theme.bg)
+        .background(Palette.bg)
     }
 }
 
@@ -94,14 +104,15 @@ private struct SplitRow: View {
 
     var body: some View {
         let pct = total > 0 ? kwh / total : 0
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack {
-                Text(label)
+                Text(label).foregroundStyle(Palette.primary)
                 Spacer()
-                Text("\(Fmt.num(kwh, 1)) kWh · \(Fmt.num(pct * 100))%").foregroundStyle(Theme.muted)
+                Text("\(Fmt.num(kwh, 1)) kWh · \(Fmt.num(pct * 100))%")
+                    .foregroundStyle(Palette.secondary).monospacedDigit()
             }
-            .font(.subheadline)
-            ProgressView(value: min(max(pct, 0), 1)).tint(color)
+            .font(DS.Typo.body)
+            ThinBar(fraction: pct, color: color)
         }
     }
 }

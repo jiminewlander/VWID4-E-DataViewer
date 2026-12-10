@@ -25,20 +25,17 @@ struct DriveActivityAttributes: ActivityAttributes {
     var vehicleName: String
 }
 
-/// Colours + formatting for the activity views. Duplicated from the app Theme on purpose
-/// so the extension stays tiny.
+/// Live Activity colours: thin aliases over the shared design tokens (Shared/DesignTokens.swift),
+/// so the Lock Screen / CarPlay tile matches the app.
 enum ActivityPalette {
-    static let bg = Color(red: 0x0E / 255, green: 0x11 / 255, blue: 0x16 / 255)
-    static let text = Color(red: 0xE8 / 255, green: 0xEC / 255, blue: 0xF2 / 255)
-    static let muted = Color(red: 0x9A / 255, green: 0xA4 / 255, blue: 0xB2 / 255)
-    static let drive = Color(red: 1, green: 0xB0 / 255, blue: 0x4A / 255)
-    static let accent = Color(red: 0x5A / 255, green: 0xB0 / 255, blue: 1)
-    static let warn = Color(red: 1, green: 0x7A / 255, blue: 0x6B / 255)
+    static let bg = DS.Palette.bg
+    static let text = DS.Palette.primary
+    static let muted = DS.Palette.secondary
+    static let drive = DS.Palette.consume
+    static let accent = DS.Palette.accent
+    static let warn = DS.Palette.warn
 
-    static func socColor(_ soc: Double?) -> Color {
-        guard let soc else { return muted }
-        return soc < 10 ? warn : accent
-    }
+    static func socColor(_ soc: Double?) -> Color { DS.Palette.soc(soc) }
 }
 
 enum ActivityFmt {

@@ -3,11 +3,19 @@ import ID4Core
 
 struct DeviceView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("appearance") private var appearance: Appearance = .system
 
     var body: some View {
         @Bindable var model = model
         NavigationStack {
             List {
+                Section("Display") {
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(Appearance.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 Section("Adapter") {
                     row("Source", model.useMock ? "Mock ID.4" : "OBDLink CX (BLE)")
                     row("State", model.connection.label)
@@ -23,18 +31,18 @@ struct DeviceView: View {
                     ForEach(model.catalog.pids) { pid in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(pid.field.rawValue).font(.subheadline)
+                                Text(pid.field.rawValue).font(DS.Typo.body)
                                 Text("\(model.catalog.ecus[pid.ecu]?.name ?? pid.ecu) · 22 \(pid.did) · \(Fmt.num(pid.pollHz, pid.pollHz < 1 ? 2 : 0)) Hz")
-                                    .font(.caption).foregroundStyle(Theme.muted)
+                                    .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
                             }
                             Spacer()
                             if !pid.enabled {
-                                badge("OFF", Theme.muted)
+                                Flag("Off", color: Palette.tertiary)
                             } else if !pid.verified {
-                                badge("UNVERIFIED", Theme.warn)
+                                Flag("Unverified", color: Palette.warn)
                             }
                             if let n = model.stats.errorsByPID[pid.id], n > 0 {
-                                badge("\(n) err", Theme.warn)
+                                Flag("\(n) err", color: Palette.warn)
                             }
                         }
                     }
@@ -53,7 +61,7 @@ struct DeviceView: View {
                         Button("Start Live Activity") { model.startLiveActivity() }
                     }
                     if let err = model.liveActivityError {
-                        Text(err).font(.caption).foregroundStyle(Theme.warn)
+                        Text(err).font(DS.Typo.caption).foregroundStyle(Palette.warn)
                     }
                 } header: {
                     Text("Live Activity")
@@ -66,24 +74,28 @@ struct DeviceView: View {
                     ForEach(model.drives) { d in
                         ShareLink(item: d.url) {
                             HStack {
-                                Text(d.url.lastPathComponent).font(.subheadline)
+                                Text(d.url.lastPathComponent).font(DS.Typo.body)
                                 Spacer()
                                 Text(ByteCountFormatter.string(fromByteCount: Int64(d.bytes), countStyle: .file))
-                                    .font(.caption).foregroundStyle(Theme.muted)
+                                    .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
                             }
                         }
                     }
                     if model.drives.isEmpty {
-                        Text("No drives logged yet").foregroundStyle(Theme.muted)
+                        Text("No drives logged yet").foregroundStyle(Palette.secondary)
                     }
                 }
 
                 Section("Later (v2)") {
-                    Label("ABRP live telemetry", systemImage: "arrow.up.right.circle").foregroundStyle(Theme.muted)
-                    Label("Routing + charger planning", systemImage: "map").foregroundStyle(Theme.muted)
-                    Label("Full CarPlay app (needs Apple's Driving Task entitlement)", systemImage: "car").foregroundStyle(Theme.muted)
+                    Label("ABRP live telemetry", systemImage: "arrow.up.right.circle").foregroundStyle(Palette.secondary)
+                    Label("Routing + charger planning", systemImage: "map").foregroundStyle(Palette.secondary)
+                    Label("Full CarPlay app (needs Apple's Driving Task entitlement)", systemImage: "car").foregroundStyle(Palette.secondary)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Palette.bg)
+            .listSectionSpacing(DS.Space.xl)
+            .tint(Palette.accent)
             .navigationTitle("Device")
             .task { await model.refreshDrives() }
             .refreshable { await model.refreshDrives() }
@@ -91,14 +103,11 @@ struct DeviceView: View {
     }
 
     private func row(_ k: String, _ v: String) -> some View {
-        HStack { Text(k).foregroundStyle(Theme.muted); Spacer(); Text(v).multilineTextAlignment(.trailing) }
-            .font(.subheadline)
-    }
-
-    private func badge(_ t: String, _ c: Color) -> some View {
-        Text(t).font(.caption2.bold())
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(c.opacity(0.18), in: Capsule())
-            .foregroundStyle(c)
+        HStack {
+            Text(k).foregroundStyle(Palette.secondary)
+            Spacer()
+            Text(v).foregroundStyle(Palette.primary).multilineTextAlignment(.trailing).monospacedDigit()
+        }
+        .font(DS.Typo.body)
     }
 }

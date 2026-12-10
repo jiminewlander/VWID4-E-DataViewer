@@ -148,9 +148,12 @@ struct StatBlock: View {
 
     var body: some View {
         VStack(alignment: alignment, spacing: 0) {
-            Text(title).font(.caption2).foregroundStyle(ActivityPalette.muted)
+            Text(title)
+                .font(DS.Typo.label).tracking(DS.Typo.labelTracking).textCase(.uppercase)
+                .foregroundStyle(ActivityPalette.muted)
             Text(value)
-                .font(.system(size: size, weight: .bold, design: .rounded))
+                // Thin numerals like the app, one step heavier on small tiles (CarPlay / Watch) for legibility.
+                .font(.system(size: size, weight: size >= 30 ? .light : .regular))
                 .foregroundStyle(color)
                 .monospacedDigit()
                 .minimumScaleFactor(0.6)
