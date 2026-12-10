@@ -17,7 +17,7 @@ jobs:
         run: |
           brew install xcodegen && xcodegen generate
           git status --porcelain
-          if [ -z "$(git status --porcelain)" ]; then echo "drift=false" >> "$GITHUB_OUTPUT"; else echo "drift=true" >> "$GITHUB_OUTPUT"; git diff --stat; fi
+          if [ -z "$(git status --porcelain)" ]; then echo "drift=false" >> "$GITHUB_OUTPUT"; else echo "drift=true" >> "$GITHUB_OUTPUT"; git diff; fi
       - name: Upload regenerated project (so it can be committed without a Mac)
         if: steps.xcodegen.outputs.drift == 'true'
         uses: actions/upload-artifact@v4
