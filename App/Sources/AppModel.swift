@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import CoreLocation
 import ID4Core
 
 @MainActor
@@ -18,8 +19,16 @@ final class AppModel {
     }
     /// 2023 ID.4 Pro: 77 kWh usable.
     var usableKWh: Double = 77
-    /// Albuquerque ~5,300 ft => ~0.85 of sea-level air density. Feeds the trip estimator.
-    var airDensityRatio: Double = 0.85
+    /// Used for ISA pressure when there's no forecast and no GPS altitude: Albuquerque ~1,620 m.
+    var fallbackElevationM: Double = 1620
+
+    // MARK: Weather (Open-Meteo, NWS backup, cached per 0.1° cell)
+    private(set) var weather: WeatherResult?
+    private(set) var weatherStatus = "Weather: waiting for location"
+    private var weatherRefreshing = false
+    let weatherService = WeatherService(cacheFile: FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("weather-cache.json"))
+    private let location = LocationFix()
 
     // MARK: Live state
     private(set) var connection: ConnectionState = .idle
@@ -30,7 +39,7 @@ final class AppModel {
     private(set) var activeTrip: TripPlan?
 
     let catalog: PIDCatalog
-    let tripEstimator: any TripEstimator = PlaceholderTripEstimator()
+    let tripEstimator: any TripEstimator = PhysicsTripEstimator()
     let logger = DriveLogger()
     let liveActivity = LiveActivityController()
     private(set) var liveActivityError: String?
@@ -71,6 +80,7 @@ final class AppModel {
             },
         ]
         await src.start()
+        Task { await refreshWeather() }
     }
 
     func restart() async {
@@ -114,7 +124,10 @@ final class AppModel {
 
     func scenePhaseChanged(active: Bool) {
         isForeground = active
-        if active { autoStartLiveActivityIfNeeded() }
+        if active {
+            autoStartLiveActivityIfNeeded()
+            Task { await refreshWeather() }   // cheap: the service only hits the network every 30 min per cell
+        }
     }
 
     func startLiveActivity() {
@@ -158,7 +171,8 @@ final class AppModel {
             if soc != nil {
                 let est = tripEstimate(distanceMi: trip.remainingMi, cruiseMph: trip.cruiseMph,
                                        outsideTempF: trip.outsideTempF, headwindMph: trip.headwindMph,
-                                       hvacKW: trip.hvacKW, hvacOn: trip.hvacOn)
+                                       hvacKW: trip.hvacKW, hvacOn: trip.hvacOn,
+                                       undirectedWindMph: trip.undirectedWindMph)
                 arrival = est.arrivalSoCPercent
                 placeholder = est.isPlaceholder
             }
@@ -172,12 +186,141 @@ final class AppModel {
     func refreshDrives() async { drives = await logger.drives() }
 
     func tripEstimate(distanceMi: Double, cruiseMph: Double, outsideTempF: Double,
-                      headwindMph: Double, hvacKW: Double, hvacOn: Bool) -> TripEstimate {
+                      headwindMph: Double, hvacKW: Double, hvacOn: Bool,
+                      undirectedWindMph: Double = 0) -> TripEstimate {
         tripEstimator.estimate(TripInput(
             distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideTempF,
             headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn,
             startSoCPercent: latest[.socPercent] ?? 80, usableKWh: usableKWh,
-            observedWhPerMi: energy.rollingWhPerMi(miles: 30), airDensityRatio: airDensityRatio))
+            observedWhPerMi: energy.rollingWhPerMi(miles: 30),
+            airDensityRatio: densityRatio(tempF: outsideTempF),
+            undirectedWindMph: undirectedWindMph,
+            batteryTempF: latest[.packTempMinC].map(Units.cToF)))
+    }
+
+    // MARK: Weather
+
+    /// Fetch (or reuse cached) forecast for the phone's location. Offline: last cached forecast
+    /// (≤24 h, flagged stale), else nil and density falls back to ISA at `fallbackElevationM`.
+    func refreshWeather() async {
+        guard !weatherRefreshing else { return }
+        weatherRefreshing = true
+        defer { weatherRefreshing = false }
+        guard let fix = await location.current() else {
+            weatherStatus = location.denied ? "Weather: location off (Settings › ID.4 Energy)" : "Weather: no location fix"
+            return
+        }
+        if let altitude = fix.altitudeM { fallbackElevationM = altitude }
+        if let r = await weatherService.forecast(latitude: fix.latitude, longitude: fix.longitude) {
+            weather = r
+            let age = Int(Date().timeIntervalSince(r.forecast.fetchedAt) / 60)
+            weatherStatus = r.isStale ? "Offline: \(r.forecast.source.rawValue) from \(age) min ago"
+                                      : "\(r.forecast.source.rawValue) · \(r.forecast.cell)"
+        } else {
+            weatherStatus = weather == nil ? "Weather unavailable (offline). Using altitude default." : "Weather refresh failed"
+        }
+    }
+
+    /// Mean forecast over the next `hours` (trip ETA window), or nil without weather.
+    func tripWeather(hours: Double) -> WeatherSnapshot? {
+        weather?.forecast.average(from: Date(), duration: hours * 3600)
+    }
+
+    /// Air density vs ISA sea level at `tempF`, using live surface pressure when we have it.
+    func densityRatio(tempF: Double) -> Double {
+        let pressure: Double
+        if let f = weather?.forecast, let s = f.snapshot(at: Date()) ?? f.hours.last {
+            pressure = f.pressureHPa(for: s, fallbackElevationM: fallbackElevationM)
+        } else {
+            pressure = AirPhysics.standardPressureHPa(elevationM: fallbackElevationM)
+        }
+        let rh = weather?.forecast.snapshot(at: Date())?.relativeHumidity
+        return AirPhysics.densityRatio(tempC: Units.fToC(tempF), pressureHPa: pressure, relativeHumidity: rh)
+    }
+
+    /// Current air density ratio at the forecast (or car) temperature. ~0.82 in ABQ.
+    var airDensityRatio: Double {
+        let c = weather?.forecast.snapshot(at: Date())?.temperatureC ?? latest[.outsideTempC] ?? 15
+        return densityRatio(tempF: Units.cToF(c))
+    }
+}
+
+// MARK: - One-shot location
+
+/// City-level fix (1 km) is plenty: weather is cached on a ~11 km grid. Last fix is persisted
+/// so a cold start with no GPS still gets the cached forecast.
+@MainActor
+final class LocationFix: NSObject, CLLocationManagerDelegate {
+    struct Fix: Sendable { var latitude: Double; var longitude: Double; var altitudeM: Double? }
+
+    private let manager = CLLocationManager()
+    private var waiters: [CheckedContinuation<Fix?, Never>] = []
+    private static let key = "lastLocationFix"
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+    }
+
+    var denied: Bool { [.denied, .restricted].contains(manager.authorizationStatus) }
+
+    private var saved: Fix? {
+        guard let a = UserDefaults.standard.array(forKey: Self.key) as? [Double], a.count >= 2 else { return nil }
+        return Fix(latitude: a[0], longitude: a[1], altitudeM: a.count > 2 ? a[2] : nil)
+    }
+
+    func current() async -> Fix? {
+        if denied { return saved }
+        if let l = manager.location, -l.timestamp.timeIntervalSinceNow < 600 { return Self.fix(l) }
+        let fix: Fix? = await withCheckedContinuation { c in
+            waiters.append(c)
+            guard waiters.count == 1 else { return }
+            if manager.authorizationStatus == .notDetermined {
+                manager.requestWhenInUseAuthorization()   // requestLocation fires from the auth callback
+            } else {
+                manager.requestLocation()
+            }
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                self?.finish(nil)
+            }
+        }
+        return fix ?? saved
+    }
+
+    nonisolated private static func fix(_ l: CLLocation) -> Fix {
+        Fix(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude,
+            altitudeM: l.verticalAccuracy >= 0 ? l.altitude : nil)
+    }
+
+    private func finish(_ f: Fix?) {
+        if let f {
+            UserDefaults.standard.set([f.latitude, f.longitude] + (f.altitudeM.map { [$0] } ?? []), forKey: Self.key)
+        }
+        let w = waiters
+        waiters = []
+        w.forEach { $0.resume(returning: f) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let f = locations.last.map(Self.fix)
+        Task { @MainActor in self.finish(f) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor in self.finish(nil) }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            guard !self.waiters.isEmpty else { return }
+            switch self.manager.authorizationStatus {
+            case .authorizedWhenInUse, .authorizedAlways: self.manager.requestLocation()
+            case .denied, .restricted: self.finish(nil)
+            default: break
+            }
+        }
     }
 }
 
@@ -190,17 +333,20 @@ struct TripPlan: Equatable, Sendable {
     var headwindMph: Double
     var hvacKW: Double
     var hvacOn: Bool
+    /// Road-level wind with unknown direction (heading "Any"); see TripInput.
+    var undirectedWindMph: Double = 0
     private(set) var drivenMi: Double = 0
     private var lastDriveDistanceMi: Double?
 
     init(distanceMi: Double, cruiseMph: Double, outsideTempF: Double, headwindMph: Double,
-         hvacKW: Double, hvacOn: Bool) {
+         hvacKW: Double, hvacOn: Bool, undirectedWindMph: Double = 0) {
         self.distanceMi = distanceMi
         self.cruiseMph = cruiseMph
         self.outsideTempF = outsideTempF
         self.headwindMph = headwindMph
         self.hvacKW = hvacKW
         self.hvacOn = hvacOn
+        self.undirectedWindMph = undirectedWindMph
     }
 
     var remainingMi: Double { max(distanceMi - drivenMi, 0) }

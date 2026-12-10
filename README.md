@@ -31,6 +31,9 @@ Packages/ID4Core/           pure Swift, unit-tested, no UIKit/CoreBluetooth
   PollScheduler.swift       per-DID rates, ECU grouping to minimise header switches
   EnergyModel.swift         power/speed integration, rolling Wh/mi, range
   TripEstimator.swift       TripEstimator protocol + PlaceholderTripEstimator
+  PhysicsTripEstimator.swift  v0.1 physics model (aero w/ live air density + wind, rolling, cold pack, HVAC/aux kW×h)
+  AirPhysics.swift          air density (temp/pressure/RH), ISA pressure, wind geometry, PTC cabin HVAC load
+  Weather.swift             Open-Meteo + NWS clients, 0.1° × 30 min cache (disk), offline stale fallback
   MockVehicleDataSource.swift  physics-ish synthetic drive
   DriveCSV.swift            log row format
 App/Sources/
@@ -53,6 +56,14 @@ Shows SoC, rolling 30 mi Wh/mi, and range, or projected arrival SoC while a trip
 - **Updates are local**, no APNs server. `bluetooth-central` keeps the poll loop running while locked; each sample calls `update()`, which forwards at most every 10 s (or immediately on link up/down). Stale date is 2 min, so a dead link greys the activity out.
 - **Gotchas:** ActivityKit only *starts* an activity from the foreground (auto-start retries when the app becomes active). Max lifetime is ~8 h active. Swiping it away suppresses auto-start until the next connection. The extension targets iOS 18+; the app still runs on 17 without the activity.
 - **Signing (free Personal Team works):** the extension is a second bundle ID, `com.jiminewlander.id4energy.widgets`. In Xcode select your team on *both* targets (ID4Energy and ID4Widgets) under Signing & Capabilities. No App Group, push, or special entitlement is needed, because all data rides in the activity's `ContentState`. Free-team limits still apply: re-run from Xcode every 7 days, and the extension counts toward the 10 App IDs / 7 days limit.
+
+## Weather
+
+Trip screen pulls the forecast for the phone's location (city-level, When-In-Use) and averages it over the trip's hours: temp, 10 m wind × 0.7 height factor, surface pressure → air density. *Apply* seeds the sliders; pick a heading to turn wind into a head/tailwind, or leave *Any* and the model charges the direction-averaged cost (v² + w²/2).
+
+- **Sources:** Open-Meteo (no key) first, NWS `/points → forecastHourly` as US backup (no pressure, so ISA at grid elevation). `WeatherService(openMeteoBase:)` takes a self-hosted Open-Meteo URL for the homelab.
+- **Cost:** cached per 0.1° cell, network at most every 30 min per cell; cache persists in Caches so a no-signal start still has the last forecast (≤24 h, shown as *Offline*).
+- **No weather at all:** density falls back to ISA pressure at the last GPS altitude, else 1,620 m (ABQ).
 
 ## OBD notes
 

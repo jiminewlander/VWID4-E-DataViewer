@@ -1,7 +1,7 @@
 import SwiftUI
 import ID4Core
 
-/// Manual trip inputs for v1. Routing + weather lookup replace the sliders later.
+/// Trip inputs for v1. Live weather seeds temp/wind/HVAC; sliders stay as overrides. Routing comes later.
 struct TripView: View {
     @Environment(AppModel.self) private var model
     @State private var distanceMi: Double = 98
@@ -11,10 +11,15 @@ struct TripView: View {
     @State private var hvacKW: Double = 2.3
     @State private var hvacOn = true
     @State private var seededTemp = false
+    /// Road wind with unknown direction (heading "Any"). Cleared when you pick a heading.
+    @State private var undirectedWindMph: Double = 0
+    @State private var headingDeg: Double = -1          // -1 = Any
+    @State private var seededWeather = false
 
     var body: some View {
         let est = model.tripEstimate(distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideF,
-                                     headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn)
+                                     headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn,
+                                     undirectedWindMph: undirectedWindMph)
         let arrival = est.arrivalSoCPercent
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -22,6 +27,7 @@ struct TripView: View {
 
                 Card {
                     VStack(alignment: .leading, spacing: 12) {
+                        weatherRow
                         LabeledSlider(title: "Distance", value: $distanceMi, range: 5...300, step: 1, unit: "mi")
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Cruise speed").font(.caption).foregroundStyle(Theme.muted)
@@ -32,6 +38,10 @@ struct TripView: View {
                         }
                         LabeledSlider(title: "Outside", value: $outsideF, range: -10...110, step: 1, unit: "°F")
                         LabeledSlider(title: "Headwind (− = tailwind)", value: $headwindMph, range: -30...30, step: 1, unit: "mph")
+                        if undirectedWindMph > 0 {
+                            Text("+ \(Fmt.num(undirectedWindMph)) mph wind, direction unknown (pick a heading above)")
+                                .font(.caption2).foregroundStyle(Theme.muted)
+                        }
                         Toggle(isOn: $hvacOn) {
                             Text("Cabin HVAC \(Fmt.num(hvacKW, 1)) kW").font(.subheadline)
                         }
@@ -115,7 +125,7 @@ struct TripView: View {
                     }
                 }
 
-                Text("Air density set to \(Fmt.num(model.airDensityRatio, 2))× sea level (ABQ altitude). Real model with weather + self-calibration is in progress.")
+                Text("Air density \(Fmt.num(model.densityRatio(tempF: outsideF), 2))× sea level from \(model.weather == nil ? "altitude" : "live pressure"). Physics model v0.1, not yet calibrated; no grade until routing lands.")
                     .font(.caption2).foregroundStyle(Theme.muted)
             }
             .padding(16)
@@ -127,12 +137,76 @@ struct TripView: View {
                 outsideF = Units.cToF(c).rounded()
                 seededTemp = true
             }
+            if !seededWeather { applyWeather() }
         }
+        .onChange(of: model.weather) { _, _ in
+            if !seededWeather { applyWeather() }
+        }
+        .onChange(of: headingDeg) { _, _ in applyWeather() }
+        .task { await model.refreshWeather() }
+    }
+
+    // MARK: Weather
+
+    private static let headings: [(String, Double)] = [
+        ("Any", -1), ("N", 0), ("NE", 45), ("E", 90), ("SE", 135), ("S", 180), ("SW", 225), ("W", 270), ("NW", 315),
+    ]
+
+    private var tripHours: Double { distanceMi / max(cruiseMph, 5) }
+
+    @ViewBuilder private var weatherRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let wx = model.tripWeather(hours: tripHours) {
+                HStack(alignment: .firstTextBaseline) {
+                    Image(systemName: "wind").foregroundStyle(Theme.accent)
+                    Text("\(Fmt.num(Units.cToF(wx.temperatureC)))°F · \(Fmt.num(wx.roadWindMps / Units.mpsPerMph)) mph from \(Self.compass(wx.windFromDeg))")
+                        .font(.subheadline).monospacedDigit()
+                    Spacer()
+                    Button("Apply") { applyWeather() }.font(.subheadline)
+                }
+                HStack {
+                    Text("Heading").font(.caption).foregroundStyle(Theme.muted)
+                    Picker("Heading", selection: $headingDeg) {
+                        ForEach(Self.headings.indices, id: \.self) { i in
+                            Text(Self.headings[i].0).tag(Self.headings[i].1)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    Spacer()
+                    Text(model.weatherStatus).font(.caption2).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+            } else {
+                Text(model.weatherStatus).font(.caption).foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    /// Seed temp, wind and cabin HVAC from the forecast averaged over the trip's hours.
+    private func applyWeather() {
+        guard let wx = model.tripWeather(hours: tripHours) else { return }
+        seededWeather = true
+        outsideF = Units.cToF(wx.temperatureC).rounded()
+        let roadMph = wx.roadWindMps / Units.mpsPerMph
+        if headingDeg >= 0 {
+            headwindMph = AirPhysics.headwind(speed: roadMph, windFromDeg: wx.windFromDeg, headingDeg: headingDeg).rounded()
+            undirectedWindMph = 0
+        } else {
+            headwindMph = 0
+            undirectedWindMph = roadMph.rounded()
+        }
+        let kw = CabinClimate().steadyStateKW(outsideC: wx.temperatureC, solarFraction: wx.solarFraction)
+        hvacKW = (kw * 10).rounded() / 10
+        hvacOn = kw >= 0.1
+    }
+
+    private static func compass(_ deg: Double) -> String {
+        let pts = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+        return pts[Int(((deg.truncatingRemainder(dividingBy: 360) + 360 + 22.5) / 45)) % 8]
     }
 
     private var currentPlan: TripPlan {
         TripPlan(distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideF,
-                 headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn)
+                 headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn, undirectedWindMph: undirectedWindMph)
     }
 
     private func duration(_ h: Double) -> String {
