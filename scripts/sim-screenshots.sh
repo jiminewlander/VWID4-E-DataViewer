@@ -33,6 +33,9 @@ xcodebuild build -project ID4Energy.xcodeproj -scheme ID4Energy \
 
 APP=$(find build/sim/Build/Products -maxdepth 2 -name 'ID4Energy.app' -type d | head -1)
 xcrun simctl install "$UDID" "$APP"
+# Pre-answer the location prompt so it does not cover every screenshot.
+xcrun simctl privacy "$UDID" grant location "$BUNDLE" || true
+xcrun simctl location "$UDID" set 35.0844,-106.6504 || true   # Albuquerque
 xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 \
   --cellularBars 4 --wifiBars 3 || true
 
@@ -46,4 +49,10 @@ for appearance in dark light; do
     xcrun simctl io "$UDID" screenshot "$OUT/$tab-$appearance.png"
     echo "shot $tab-$appearance"
   done
+  # Trip energy chart: mock drive fast-forwarded 60 mi into a 98 mi trip.
+  xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+  xcrun simctl launch "$UDID" "$BUNDLE" -startTab trip -demoTrip YES -appearance "$appearance" >/dev/null
+  sleep 10
+  xcrun simctl io "$UDID" screenshot "$OUT/tripchart-$appearance.png"
+  echo "shot tripchart-$appearance"
 done

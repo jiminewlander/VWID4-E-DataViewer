@@ -10,11 +10,14 @@ public final class MockVehicleDataSource: VehicleDataSource, @unchecked Sendable
     private var task: Task<Void, Never>?
     private let hz: Double
     private let timeScale: Double
+    private let startSoCPercent: Double
 
     /// - Parameter timeScale: >1 fast-forwards the simulated clock (handy for filling the energy graph).
-    public init(hz: Double = 4, timeScale: Double = 1) {
+    /// - Parameter startSoCPercent: lets a simulated trip preview hand off to the live mock seamlessly.
+    public init(hz: Double = 4, timeScale: Double = 1, startSoCPercent: Double = 68) {
         self.hz = hz
         self.timeScale = timeScale
+        self.startSoCPercent = startSoCPercent
     }
 
     public func samples() -> AsyncStream<TelemetrySample> {
@@ -31,9 +34,9 @@ public final class MockVehicleDataSource: VehicleDataSource, @unchecked Sendable
     public func start() async {
         await stop()
         lock.withLock { stateCont }?.yield(.streaming(name: name))
-        let hz = self.hz, timeScale = self.timeScale
+        let hz = self.hz, timeScale = self.timeScale, soc = startSoCPercent
         let t = Task { [weak self] in
-            var sim = DriveSimulator()
+            var sim = DriveSimulator(socPercent: soc)
             var simTime = Date()
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(1_000_000_000 / hz))
