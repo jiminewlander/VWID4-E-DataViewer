@@ -1,0 +1,75 @@
+import Foundation
+
+/// Start values from the Energy & Range Model v0.1 doc (2023 ID.4 Pro RWD, 19" wheels).
+/// Values marked guess get replaced by on-device calibration (RLS, not yet built).
+public struct VehicleParams: Sendable, Equatable, Codable {
+    public var massKg = 2150.0          // curb 2,068 + driver/cargo (guess, user-set)
+    public var cdA = 0.71               // m², Cd 0.28 × A 2.55 (guess)
+    public var crr = 0.009              // (guess)
+    public var etaDrive = 0.88          // battery → wheel (guess)
+    public var auxKW = 0.30             // 12 V, screens, pumps (guess)
+    public var batteryAlphaPerC = 0.004 // drive-power penalty per °C below ref (guess)
+    public var batteryRefC = 20.0
+
+    public init() {}
+}
+
+/// Steady-cruise physics model: aero (live air density, wind), rolling, cold-battery penalty,
+/// HVAC and aux as time-based loads. SI internally; TripInput/TripEstimate stay in US units.
+/// No grade yet (needs a route), so uncertainty is wider than the doc's target.
+public struct PhysicsTripEstimator: TripEstimator {
+    public var params: VehicleParams
+
+    public init(params: VehicleParams = .init()) { self.params = params }
+
+    public func estimate(_ i: TripInput) -> TripEstimate {
+        let p = params
+        let mph = max(i.cruiseMph, 5)
+        let v = mph * Units.mpsPerMph
+        let distM = max(i.distanceMi, 0) * Units.metersPerMile
+        let hours = i.distanceMi / mph
+        let rho = AirPhysics.rhoSeaLevel * i.airDensityRatio
+        let head = i.headwindMph * Units.mpsPerMph
+        let omni = i.undirectedWindMph * Units.mpsPerMph
+        let jPerKWh = 3.6e6
+
+        let fRoll = p.crr * p.massKg * AirPhysics.g
+        let fAeroStill = 0.5 * rho * p.cdA * v * v
+        let vRel = v + head
+        let fAeroWind = 0.5 * rho * p.cdA * (vRel * abs(vRel) + omni * omni / 2)
+        // A tailwind faster than the car can push wheel force negative; steady cruise can't bank that.
+        let fStill = fRoll + fAeroStill
+        let fWind = max(fRoll + fAeroWind, 0)
+
+        let driveStill = fStill * distM / p.etaDrive / jPerKWh
+        let driveWind = fWind * distM / p.etaDrive / jPerKWh
+        let wind = driveWind - driveStill
+
+        let battC = Units.fToC(i.batteryTempF ?? i.outsideTempF)
+        let cold = driveWind * p.batteryAlphaPerC * max(0, p.batteryRefC - battC)
+        let hvac = i.hvacOn ? max(i.hvacKW, 0) * hours : 0
+        let aux = p.auxKW * hours
+        let total = driveStill + wind + cold + hvac + aux
+
+        let startKWh = i.startSoCPercent / 100 * i.usableKWh
+        let arrival = (startKWh - total) / i.usableKWh * 100
+        // Uncalibrated, no grade: ±15% of trip energy, floor 2 pts. Tightens once RLS lands.
+        let unc = max(2, total / i.usableKWh * 100 * 0.15)
+
+        return TripEstimate(
+            totalKWh: total,
+            arrivalSoCPercent: arrival,
+            whPerMi: i.distanceMi > 0 ? total * 1000 / i.distanceMi : 0,
+            durationHours: hours,
+            breakdown: [
+                .init(label: "Driving (still air)", kWh: driveStill),
+                .init(label: "Wind", kWh: wind),
+                .init(label: "Cold battery", kWh: cold),
+                .init(label: "Cabin HVAC", kWh: hvac),
+                .init(label: "Accessories", kWh: aux),
+            ],
+            uncertaintyPercent: unc,
+            isPlaceholder: false
+        )
+    }
+}

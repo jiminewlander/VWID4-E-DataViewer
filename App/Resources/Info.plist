@@ -24,6 +24,8 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connects to your OBDLink CX to read live battery and energy data from the car.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Looks up local temperature, wind and air pressure for trip energy estimates. City-level accuracy only.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

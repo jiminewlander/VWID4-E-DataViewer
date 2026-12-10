@@ -29,6 +29,7 @@ targets:
         UIBackgroundModes: [bluetooth-central]
         NSSupportsLiveActivities: true
         NSBluetoothAlwaysUsageDescription: "Connects to your OBDLink CX to read live battery and energy data from the car."
+        NSLocationWhenInUseUsageDescription: "Looks up local temperature, wind and air pressure for trip energy estimates. City-level accuracy only."
         UIFileSharingEnabled: true          # drive CSVs visible in Files app
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

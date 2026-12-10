@@ -2,6 +2,8 @@ import Foundation
 
 public enum Units {
     public static let kmPerMile = 1.609344
+    public static let mpsPerMph = 0.44704
+    public static let metersPerMile = 1609.344
     public static func cToF(_ c: Double) -> Double { c * 9 / 5 + 32 }
     public static func fToC(_ f: Double) -> Double { (f - 32) * 5 / 9 }
 }
