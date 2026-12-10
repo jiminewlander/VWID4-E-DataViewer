@@ -20,9 +20,11 @@
 		393DB78C51D28298B5198A80 /* LiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E921447353F35B4EEB1E54F /* LiveActivityController.swift */; };
 		7BD39931DFEE6E06330F24C5 /* LiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7914B874B66C62D2FBFA54B9 /* LiveView.swift */; };
 		B40393E797DC65A888D4B24D /* ID4WidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B5CE5AA2075C97021AB916F /* ID4WidgetsBundle.swift */; };
+		B4C457D8162BBB9FFA0CD878 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BD9247E7DAF9525DA774E4E /* DesignTokens.swift */; };
 		B5F8E7E4266C6B3EE438E0B6 /* TripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30DC7E823754FF8A3A0CB9B /* TripView.swift */; };
 		CDB7F98E79DD8916C455744A /* DriveLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 596BDAD50F4807C11EC3C374 /* DriveLiveActivity.swift */; };
 		ED799D361764DB2C54FF296C /* DriveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 983CD1FC8CEED84F619F9984 /* DriveActivityAttributes.swift */; };
+		F27AE7FC70DCD7715F7D2D8E /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BD9247E7DAF9525DA774E4E /* DesignTokens.swift */; };
 		F64FE37245854BE245E05760 /* ID4Widgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 406B95A3C1EACB80C16C5187 /* ID4Widgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		FC27E35F112797ED123CB49D /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D7F8D957132C726DA29FCCA /* AppModel.swift */; };
 /* End PBXBuildFile section */
@@ -63,6 +65,7 @@
 		74836FDB7DC41C330A97F4E0 /* ID4Core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ID4Core; path = Packages/ID4Core; sourceTree = SOURCE_ROOT; };
 		7914B874B66C62D2FBFA54B9 /* LiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveView.swift; sourceTree = "<group>"; };
 		7B5CE5AA2075C97021AB916F /* ID4WidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ID4WidgetsBundle.swift; sourceTree = "<group>"; };
+		8BD9247E7DAF9525DA774E4E /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokens.swift; sourceTree = "<group>"; };
 		9671FD0D7DFFE12C5D4F67A7 /* DeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceView.swift; sourceTree = "<group>"; };
 		983CD1FC8CEED84F619F9984 /* DriveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveActivityAttributes.swift; sourceTree = "<group>"; };
 		C2CB22A2080F42B6308A1759 /* ID4Energy.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ID4Energy.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -107,6 +110,7 @@
 		383A74B4A308CD6B1E9BE399 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				8BD9247E7DAF9525DA774E4E /* DesignTokens.swift */,
 				983CD1FC8CEED84F619F9984 /* DriveActivityAttributes.swift */,
 			);
 			path = Shared;
@@ -291,6 +295,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				FC27E35F112797ED123CB49D /* AppModel.swift in Sources */,
+				B4C457D8162BBB9FFA0CD878 /* DesignTokens.swift in Sources */,
 				2B14761871BC722401ADB23E /* DeviceView.swift in Sources */,
 				0D735C8C61EDF2D58B5F9418 /* DriveActivityAttributes.swift in Sources */,
 				1EEAD821C395C6B052524951 /* DriveLogger.swift in Sources */,
@@ -310,6 +315,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F27AE7FC70DCD7715F7D2D8E /* DesignTokens.swift in Sources */,
 				ED799D361764DB2C54FF296C /* DriveActivityAttributes.swift in Sources */,
 				CDB7F98E79DD8916C455744A /* DriveLiveActivity.swift in Sources */,
 				B40393E797DC65A888D4B24D /* ID4WidgetsBundle.swift in Sources */,
