@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct ID4EnergyApp: App {
     @State private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -10,6 +11,7 @@ struct ID4EnergyApp: App {
                 .environment(model)
                 .preferredColorScheme(.dark)
                 .task { await model.start() }
+                .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(active: phase == .active) }
         }
     }
 }

@@ -44,6 +44,23 @@ struct DeviceView: View {
                     Text("Community-sourced MEB DIDs. Validate each against the car's own display before trusting it.")
                 }
 
+                Section {
+                    row("Status", model.liveActivity.isActive ? "Showing" : "Off")
+                    Toggle("Start automatically when connected", isOn: $model.liveActivityAutoStart)
+                    if model.liveActivity.isActive {
+                        Button("End Live Activity", role: .destructive) { Task { await model.endLiveActivity() } }
+                    } else {
+                        Button("Start Live Activity") { model.startLiveActivity() }
+                    }
+                    if let err = model.liveActivityError {
+                        Text(err).font(.caption).foregroundStyle(Theme.warn)
+                    }
+                } header: {
+                    Text("Live Activity")
+                } footer: {
+                    Text("SoC, Wh/mi and range (or arrival SoC while a trip is tracked) on the Lock Screen, Dynamic Island and, on iOS 26, CarPlay. Updates stop if the Bluetooth link drops; the activity greys out after 2 min.")
+                }
+
                 Section("Logging") {
                     Toggle("Log drives locally (CSV)", isOn: $model.loggingEnabled)
                     ForEach(model.drives) { d in
@@ -64,7 +81,7 @@ struct DeviceView: View {
                 Section("Later (v2)") {
                     Label("ABRP live telemetry", systemImage: "arrow.up.right.circle").foregroundStyle(Theme.muted)
                     Label("Routing + charger planning", systemImage: "map").foregroundStyle(Theme.muted)
-                    Label("CarPlay / widgets", systemImage: "car").foregroundStyle(Theme.muted)
+                    Label("Full CarPlay app (needs Apple's Driving Task entitlement)", systemImage: "car").foregroundStyle(Theme.muted)
                 }
             }
             .navigationTitle("Device")

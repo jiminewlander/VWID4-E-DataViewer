@@ -82,6 +82,39 @@ struct TripView: View {
                     }
                 }
 
+                Card {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let trip = model.activeTrip {
+                            HStack {
+                                Label("Tracking live", systemImage: "car.side")
+                                    .font(.subheadline.bold()).foregroundStyle(Theme.accent)
+                                Spacer()
+                                Text("\(Fmt.miles(trip.remainingMi)) of \(Fmt.miles(trip.distanceMi)) left")
+                                    .font(.subheadline).monospacedDigit()
+                            }
+                            HStack {
+                                Button("Update with these inputs") { model.startTrip(currentPlan) }
+                                Spacer()
+                                Button("End trip", role: .destructive) { model.endTrip() }
+                            }
+                            .font(.subheadline)
+                        } else {
+                            Button {
+                                model.startTrip(currentPlan)
+                            } label: {
+                                Label("Track on Lock Screen & CarPlay", systemImage: "car.badge.gearshape")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Text("Shows arrival SoC as a Live Activity, counting down distance as you drive.")
+                                .font(.caption).foregroundStyle(Theme.muted)
+                        }
+                        if let err = model.liveActivityError {
+                            Text(err).font(.caption).foregroundStyle(Theme.warn)
+                        }
+                    }
+                }
+
                 Text("Air density set to \(Fmt.num(model.airDensityRatio, 2))× sea level (ABQ altitude). Real model with weather + self-calibration is in progress.")
                     .font(.caption2).foregroundStyle(Theme.muted)
             }
@@ -95,6 +128,11 @@ struct TripView: View {
                 seededTemp = true
             }
         }
+    }
+
+    private var currentPlan: TripPlan {
+        TripPlan(distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideF,
+                 headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn)
     }
 
     private func duration(_ h: Double) -> String {
