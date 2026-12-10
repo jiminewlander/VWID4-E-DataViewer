@@ -33,6 +33,9 @@ xcodebuild build -project ID4Energy.xcodeproj -scheme ID4Energy \
 
 APP=$(find build/sim/Build/Products -maxdepth 2 -name 'ID4Energy.app' -type d | head -1)
 xcrun simctl install "$UDID" "$APP"
+# Pre-grant location (weather lookup) so no permission alert covers the shots; park the sim in ABQ.
+xcrun simctl privacy "$UDID" grant location "$BUNDLE" || true
+xcrun simctl location "$UDID" set 35.0844,-106.6504 || true
 xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 \
   --cellularBars 4 --wifiBars 3 || true
 
