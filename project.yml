@@ -17,14 +17,17 @@ targets:
     platform: iOS
     sources:
       - App/Sources
+      - Shared
     dependencies:
       - package: ID4Core
+      - target: ID4Widgets
     info:
       path: App/Resources/Info.plist
       properties:
         CFBundleDisplayName: ID.4 Energy
         UILaunchScreen: {}
         UIBackgroundModes: [bluetooth-central]
+        NSSupportsLiveActivities: true
         NSBluetoothAlwaysUsageDescription: "Connects to your OBDLink CX to read live battery and energy data from the car."
         UIFileSharingEnabled: true          # drive CSVs visible in Files app
         LSSupportsOpeningDocumentsInPlace: true
@@ -34,6 +37,25 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.jiminewlander.id4energy
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
+  ID4Widgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"   # supplementalActivityFamilies / activityFamily (CarPlay layout)
+    sources:
+      - Widgets/Sources
+      - Shared
+    info:
+      path: Widgets/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: ID.4 Energy
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jiminewlander.id4energy.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
 schemes:
   ID4Energy:
     build:

@@ -12,13 +12,28 @@ jobs:
       - uses: actions/checkout@v4
       - name: Core package tests
         run: swift test --package-path Packages/ID4Core
-      - name: Check committed Xcode project matches project.yml
+      - name: Regenerate Xcode project from project.yml
+        id: xcodegen
         run: |
           brew install xcodegen && xcodegen generate
           git status --porcelain
-          git diff --exit-code || { echo "::error::Run 'xcodegen generate' and commit the result"; exit 1; }
-      - name: Build app (simulator, unsigned)
+          if [ -z "$(git status --porcelain)" ]; then echo "drift=false" >> "$GITHUB_OUTPUT"; else echo "drift=true" >> "$GITHUB_OUTPUT"; git diff; fi
+      - name: Upload regenerated project (so it can be committed without a Mac)
+        if: steps.xcodegen.outputs.drift == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodegen-output
+          path: |
+            ID4Energy.xcodeproj
+            App/Resources/Info.plist
+            Widgets/Resources/Info.plist
+      - name: Build app + widget extension (simulator, unsigned)
         run: |
           xcodebuild build -project ID4Energy.xcodeproj -scheme ID4Energy \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Fail if committed Xcode project drifted from project.yml
+        if: steps.xcodegen.outputs.drift == 'true'
+        run: |
+          echo "::error::Committed project differs from 'xcodegen generate'. Download the xcodegen-output artifact (or run xcodegen locally) and commit it."
+          exit 1
