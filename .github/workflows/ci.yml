@@ -7,7 +7,7 @@ on:
 jobs:
   build-test:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Core package tests
@@ -32,6 +32,18 @@ jobs:
           xcodebuild build -project ID4Energy.xcodeproj -scheme ID4Energy \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Simulator screenshots (mock data, every tab, dark + light)
+        if: steps.xcodegen.outputs.drift == 'false'
+        continue-on-error: true
+        run: scripts/sim-screenshots.sh
+      - name: Upload screenshots
+        if: steps.xcodegen.outputs.drift == 'false'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/*.png
+          if-no-files-found: warn
       - name: Fail if committed Xcode project drifted from project.yml
         if: steps.xcodegen.outputs.drift == 'true'
         run: |
