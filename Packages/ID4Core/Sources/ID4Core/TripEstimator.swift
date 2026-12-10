@@ -14,10 +14,16 @@ public struct TripInput: Sendable, Equatable {
     public var observedWhPerMi: Double?
     /// Air density vs. sea-level standard. ~0.85 at Albuquerque's ~5,300 ft; aero scales linearly with it.
     public var airDensityRatio: Double
+    /// Road-level wind whose direction relative to travel is unknown (no route yet).
+    /// Averaged over all headings it still costs energy: E[(v + w·cosθ)²] = v² + w²/2.
+    public var undirectedWindMph: Double
+    /// Pack temperature if known (OBD). nil = assume it tracks outside temp (worst case).
+    public var batteryTempF: Double?
 
     public init(distanceMi: Double, cruiseMph: Double, outsideTempF: Double, headwindMph: Double,
                 hvacKW: Double, hvacOn: Bool, startSoCPercent: Double, usableKWh: Double = 77,
-                observedWhPerMi: Double? = nil, airDensityRatio: Double = 1) {
+                observedWhPerMi: Double? = nil, airDensityRatio: Double = 1,
+                undirectedWindMph: Double = 0, batteryTempF: Double? = nil) {
         self.distanceMi = distanceMi
         self.cruiseMph = cruiseMph
         self.outsideTempF = outsideTempF
@@ -28,6 +34,8 @@ public struct TripInput: Sendable, Equatable {
         self.usableKWh = usableKWh
         self.observedWhPerMi = observedWhPerMi
         self.airDensityRatio = airDensityRatio
+        self.undirectedWindMph = undirectedWindMph
+        self.batteryTempF = batteryTempF
     }
 }
 
