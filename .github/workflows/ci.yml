@@ -1,0 +1,24 @@
+name: CI
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core package tests
+        run: swift test --package-path Packages/ID4Core
+      - name: Check committed Xcode project matches project.yml
+        run: |
+          brew install xcodegen && xcodegen generate
+          git status --porcelain
+          git diff --exit-code || { echo "::error::Run 'xcodegen generate' and commit the result"; exit 1; }
+      - name: Build app (simulator, unsigned)
+        run: |
+          xcodebuild build -project ID4Energy.xcodeproj -scheme ID4Energy \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO -quiet
