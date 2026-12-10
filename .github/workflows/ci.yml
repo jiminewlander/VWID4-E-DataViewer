@@ -44,6 +44,14 @@ jobs:
           name: screenshots
           path: screenshots/*.png
           if-no-files-found: warn
+      - name: Print screenshots as base64 (artifact storage is unreachable from some cloud agents)
+        if: steps.xcodegen.outputs.drift == 'false'
+        continue-on-error: true
+        run: |
+          for f in screenshots/*.png; do
+            sips -Z 900 "$f" --out "/tmp/$(basename "$f")" >/dev/null
+            echo "=== BEGIN $(basename "$f") ==="; base64 -i "/tmp/$(basename "$f")" | fold -w 76; echo "=== END ==="
+          done
       - name: Fail if committed Xcode project drifted from project.yml
         if: steps.xcodegen.outputs.drift == 'true'
         run: |
