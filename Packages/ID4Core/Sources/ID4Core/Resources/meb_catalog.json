@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "vehicle": "VW MEB (ID.4 2021-2023). ALL ENTRIES UNVERIFIED: community-sourced, validate against the car before trusting.",
   "ecus": {
     "bms": {
@@ -16,12 +16,19 @@
       "rxAddress": "17FE0076",
       "needsExtendedSession": false
     },
-    "powerdist": {
-      "name": "Power distribution",
+    "dcdc": {
+      "name": "DC-DC (A19)",
+      "proto": "7",
+      "txHeader": "17FC00B9",
+      "rxAddress": "17FE00B9",
+      "needsExtendedSession": false
+    },
+    "climate": {
+      "name": "Climatronic (J255)",
       "proto": "6",
-      "txHeader": "710",
-      "rxAddress": "77A",
-      "needsExtendedSession": true
+      "txHeader": "746",
+      "rxAddress": "7B0",
+      "needsExtendedSession": false
     }
   },
   "pids": [
@@ -29,64 +36,66 @@
       "field": "packVoltage", "ecu": "bms", "did": "1E3B",
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.25, "offset": 0 },
       "pollHz": 4, "verified": false, "enabled": true,
-      "source": "community (EVNotify / Car Scanner MEB lists)",
-      "notes": "Expect ~350-410 V on 77 kWh pack."
+      "source": "evDash CarVWID3, WiCAN ev_meb, MEB UDS list v164",
+      "notes": "(A*256+B)/4. First car test read 380 V at 78% (plausible)."
     },
     {
       "field": "packCurrent", "ecu": "bms", "did": "1E3D",
-      "decoder": { "byteOffset": 0, "length": 4, "signed": false, "scale": 0.01, "offset": -1500 },
+      "decoder": { "byteOffset": 0, "length": 4, "signed": false, "scale": -0.01, "offset": 1500 },
       "pollHz": 4, "verified": false, "enabled": true,
-      "source": "community",
-      "notes": "(raw - 150000) / 100. SIGN CONVENTION UNCONFIRMED: flip scale if regen shows as discharge."
+      "source": "evDash, WiCAN, MEB UDS list",
+      "notes": "(150000 - raw) / 100 so positive = discharge (app convention). Raw-150000 is negative while driving; v1 had the sign flipped (parked car showed -8 A 'regen')."
     },
     {
       "field": "socPercent", "ecu": "bms", "did": "028C",
-      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.4, "offset": 0 },
+      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.4425, "offset": -6.1947 },
       "pollHz": 1, "verified": false, "enabled": true,
-      "source": "community",
-      "notes": "BMS raw SoC; dash SoC is a remapped window of this. Compare at a few points."
+      "source": "evDash (HMI formula), MEB UDS list",
+      "notes": "Dash (HMI) SoC = raw*0.4425 - 6.19. Raw BMS SoC is raw/2.5 (v1 used that; read 78%). Compare with the dash."
     },
     {
       "field": "packTempMaxC", "ecu": "bms", "did": "1E0E",
-      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.015625, "offset": -40 },
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.015625, "offset": 0 },
       "pollHz": 0.2, "verified": false, "enabled": true,
-      "source": "community", "notes": "Scaling is a guess."
+      "source": "evDash", "notes": "(A*256+B)/64 degC, no offset. v1 subtracted 40 (read -20 F). Byte 3 is the sensor number."
     },
     {
       "field": "packTempMinC", "ecu": "bms", "did": "1E0F",
-      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.015625, "offset": -40 },
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.015625, "offset": 0 },
       "pollHz": 0.2, "verified": false, "enabled": true,
-      "source": "community", "notes": "Scaling is a guess."
+      "source": "evDash", "notes": "(A*256+B)/64 degC, no offset."
     },
     {
-      "field": "speedKph", "ecu": "gateway", "did": "F40D",
+      "field": "speedKph", "ecu": "bms", "did": "F40D",
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 1, "offset": 0 },
-      "pollHz": 1, "verified": false, "enabled": true,
-      "source": "UDS mirror of OBD PID 0x0D (ISO 27145 F4xx range)", "notes": "May not be exposed on MEB gateway."
+      "pollHz": 2, "verified": false, "enabled": true,
+      "source": "evDash, MEB UDS list", "notes": "Answered by the BMS, not the gateway (v1 asked the gateway). km/h."
     },
     {
-      "field": "lowVoltageBattery", "ecu": "gateway", "did": "F442",
-      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.001, "offset": 0 },
-      "pollHz": 0.1, "verified": false, "enabled": true,
-      "source": "UDS mirror of OBD PID 0x42", "notes": null
+      "field": "hvacPowerKW", "ecu": "gateway", "did": "0364",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.1, "offset": 0 },
+      "pollHz": 0.5, "verified": false, "enabled": true,
+      "source": "MEB UDS list ('HV auxiliary consumer power')",
+      "notes": "(A*256+B)/10 kW. All HV auxiliaries (climate compressor, PTC heaters, DC-DC), so it reads a bit above pure HVAC."
     },
     {
       "field": "odometerKm", "ecu": "gateway", "did": "295A",
       "decoder": { "byteOffset": 0, "length": 3, "signed": false, "scale": 1, "offset": 0 },
       "pollHz": 0.05, "verified": false, "enabled": true,
-      "source": "community", "notes": null
+      "source": "evDash, WiCAN, MEB UDS list", "notes": "km."
     },
     {
-      "field": "outsideTempC", "ecu": "gateway", "did": "2609",
+      "field": "lowVoltageBattery", "ecu": "dcdc", "did": "465D",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.001953125, "offset": 0 },
+      "pollHz": 0.1, "verified": false, "enabled": true,
+      "source": "MEB UDS list (DC-DC output voltage)",
+      "notes": "(A*256+B)/512 V. DC-DC 12 V-side output, about the 12 V bus voltage while the car is awake. v1 used F442 on the gateway (unsupported)."
+    },
+    {
+      "field": "outsideTempC", "ecu": "climate", "did": "2609",
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.5, "offset": -50 },
-      "pollHz": 0.1, "verified": false, "enabled": false,
-      "source": "PLACEHOLDER", "notes": "DID unknown. Find via scan before enabling; weather API is the fallback."
-    },
-    {
-      "field": "hvacPowerKW", "ecu": "gateway", "did": "0000",
-      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.001, "offset": 0 },
-      "pollHz": 0.2, "verified": false, "enabled": false,
-      "source": "PLACEHOLDER", "notes": "Climatronic/PTC power DID unknown. Needs discovery on the car."
+      "pollHz": 0.1, "verified": false, "enabled": true,
+      "source": "evDash, WiCAN, MEB UDS list", "notes": "A/2 - 50 degC. 11-bit CAN 746/7B0, so polling it costs a protocol switch."
     }
   ]
 }

@@ -35,6 +35,7 @@ final class AppModel {
     private(set) var energy = EnergyModel(usableKWh: 77)
     private(set) var stats = PollStats()
     private(set) var drives: [DriveLogger.DriveFile] = []
+    private(set) var sessionLogs: [SessionLog.File] = []
     /// Trip being tracked on the Live Activity (arrival SoC). nil = show range instead.
     private(set) var activeTrip: TripPlan?
     /// Projection snapshotted at trip start + actual SoC trace, for the trip energy chart.
@@ -221,7 +222,10 @@ final class AppModel {
                      placeholderModel: placeholder)
     }
 
-    func refreshDrives() async { drives = await logger.drives() }
+    func refreshDrives() async {
+        drives = await logger.drives()
+        sessionLogs = SessionLog.list(in: SessionLogs.directory)
+    }
 
     func tripEstimate(distanceMi: Double, cruiseMph: Double, outsideTempF: Double,
                       headwindMph: Double, hvacKW: Double, hvacOn: Bool,

@@ -3,17 +3,21 @@ import Foundation
 /// Builds ELM327/STN command strings. Pure, so it is unit-testable without hardware.
 public enum ELMCommands {
     /// Adapter init. ATZ is slow (~1 s); the session gives it a longer timeout.
+    /// Echo stays ON on purpose: the transport pairs each reply with its request by the echoed command,
+    /// so a late or leftover reply (first car test: the CX still had buffered OBD frames from before
+    /// we connected) can never be handed to the wrong request.
     public static let initSequence: [String] = [
-        "ATZ",       // reset
-        "ATE0",      // echo off
+        "ATZ",       // reset (session waits for the "ELM327" banner, not the echo)
+        "ATE1",      // echo ON: used to sync replies to requests
         "ATL0",      // linefeeds off
         "ATS0",      // spaces off (smaller BLE payloads)
         "ATH0",      // headers off: one ECU addressed at a time, filtered by ATCRA
         "ATCAF1",    // auto-format: ELM handles ISO-TP PCI bytes
         "ATAT1",     // adaptive timing
-        "ATST32",    // 50 * 4 ms = 200 ms response timeout
+        "ATST64",    // 100 * 4 ms = 400 ms max response wait (adaptive timing shortens it)
         "ATSP7",     // most MEB ECUs we poll are 29-bit
-        "STI",       // STN identify; harmless "?" on clones
+        "ATI",       // ELM version string
+        "STI",       // STN identify (e.g. "STN2255 v5.10.3"); "?" on clones
     ]
 
     /// Commands to point the adapter at `ecu`. Pass the currently selected ECU to skip a protocol switch.
@@ -40,13 +44,85 @@ public enum ELMCommands {
     public static func readDID(_ did: String) -> String { "22" + did.uppercased() }
 }
 
-public enum ELMError: Error, Equatable, Sendable {
+/// Echo-based request/reply pairing. Pure so it can be tested without BLE.
+public enum ELMEcho {
+    private static func lines(_ raw: String) -> [String] {
+        raw.split(whereSeparator: { $0 == "\r" || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func norm(_ s: String) -> String { s.uppercased().filter { !$0.isWhitespace } }
+
+    /// True when `raw` (text before a `>` prompt) is the reply to `command`, i.e. its first line is the echo.
+    /// `hasSuffix` tolerates a stray byte before the echo right after a reset.
+    public static func matches(_ raw: String, command: String) -> Bool {
+        guard let first = lines(raw).first else { return false }
+        let c = norm(command)
+        return !c.isEmpty && norm(first).hasSuffix(c)
+    }
+
+    /// Drop the echo line; return the rest joined with "\r".
+    public static func strip(_ raw: String, command: String) -> String {
+        var ls = lines(raw)
+        if let first = ls.first, norm(first).hasSuffix(norm(command)) { ls.removeFirst() }
+        return ls.joined(separator: "\r")
+    }
+
+    /// ATZ reply check: the reset banner, regardless of echo state before the reset.
+    public static func isResetBanner(_ raw: String) -> Bool { raw.uppercased().contains("ELM") }
+
+    /// Short adapter label for the UI: STI if the chip is an STN, else ATI, else "".
+    public static func adapterIdentity(ati: String, sti: String) -> String {
+        let s = sti.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !s.isEmpty, s != "?", !s.uppercased().contains("OK") { return s.replacingOccurrences(of: "\r", with: " ") }
+        return ati.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\r", with: " ")
+    }
+}
+
+public enum ELMError: Error, Equatable, Sendable, CustomStringConvertible {
     case noData
     case adapterError(String)       // "?", "CAN ERROR", "BUFFER FULL", ...
     case negativeResponse(service: UInt8, nrc: UInt8)
     case unexpectedResponse(String)
+    case decodeFailed(payloadBytes: Int)
     case timeout
     case notConnected
+
+    public var description: String {
+        switch self {
+        case .noData: "No data (ECU silent)"
+        case .adapterError(let e): "Adapter: \(e)"
+        case .negativeResponse(let svc, let nrc):
+            String(format: "NRC 0x%02X %@ (svc 0x%02X)", nrc, UDSNRC.name(nrc), svc)
+        case .unexpectedResponse(let r):
+            "Unexpected: \(r.replacingOccurrences(of: "\r", with: " ").prefix(40))"
+        case .decodeFailed(let n): "Reply too short (\(n) data bytes)"
+        case .timeout: "Timeout (no prompt)"
+        case .notConnected: "Not connected"
+        }
+    }
+}
+
+/// ISO 14229 negative response codes we're likely to see on 0x22.
+public enum UDSNRC {
+    public static func name(_ nrc: UInt8) -> String {
+        switch nrc {
+        case 0x10: "generalReject"
+        case 0x11: "serviceNotSupported"
+        case 0x12: "subFunctionNotSupported"
+        case 0x13: "incorrectLength"
+        case 0x14: "responseTooLong"
+        case 0x21: "busyRepeatRequest"
+        case 0x22: "conditionsNotCorrect"
+        case 0x31: "requestOutOfRange (DID unknown)"
+        case 0x33: "securityAccessDenied"
+        case 0x78: "responsePending"
+        case 0x7E: "subFunctionNotSupportedInActiveSession"
+        case 0x7F: "serviceNotSupportedInActiveSession"
+        default: "unknown"
+        }
+    }
 }
 
 public enum ELMResponseParser {
@@ -63,7 +139,7 @@ public enum ELMResponseParser {
             .replacingOccurrences(of: ">", with: "")
             .split(whereSeparator: { $0 == "\r" || $0 == "\n" })
             .map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
-            .filter { !$0.isEmpty && $0 != "SEARCHING..." && !$0.hasPrefix("BUS INIT") }
+            .filter { !$0.isEmpty && $0 != "SEARCHING..." && !$0.hasPrefix("BUS INIT") && $0 != "OK" }
 
         if lines.contains("NO DATA") { throw ELMError.noData }
         if let err = lines.first(where: { l in adapterErrors.contains(where: { l.hasPrefix($0) }) }) {

@@ -163,3 +163,89 @@ final class CSVTests: XCTestCase {
         XCTAssertTrue(row.hasSuffix(",4.000"))
     }
 }
+
+final class EchoSyncTests: XCTestCase {
+    func testMatchesOwnEcho() {
+        XCTAssertTrue(ELMEcho.matches("221E3B\r621E3B05F4\r\r", command: "221E3B"))
+        XCTAssertEqual(ELMEcho.strip("221E3B\r621E3B05F4\r\r", command: "221E3B"), "621E3B05F4")
+    }
+
+    func testRejectsLeftoverFromFirstCarTest() {
+        // What the CX actually returned to our ATZ on 2026-12-12: buffered OBD frames from before we connected.
+        let stale = "18DAF10A037F0111\r18DAF10503410D00\r18DAF10103410D00\r\r"
+        XCTAssertFalse(ELMEcho.matches(stale, command: "ATZ"))
+        XCTAssertFalse(ELMEcho.isResetBanner(stale))
+        // ...and the shifted reply that landed on STI.
+        XCTAssertFalse(ELMEcho.matches("ATSP7\rOK\r\r", command: "STI"))
+    }
+
+    func testPreviousDIDReplyIsNotTakenForNext() {
+        XCTAssertFalse(ELMEcho.matches("221E3B\r621E3B05F4\r\r", command: "221E3D"))
+    }
+
+    func testResetBannerWithStrayByte() {
+        XCTAssertTrue(ELMEcho.isResetBanner("\u{0}ATZ\r\r\rELM327 v1.4b\r\r"))
+        XCTAssertTrue(ELMEcho.matches("\u{0}ATZ\r\r\rELM327 v1.4b\r\r", command: "ATZ"))
+    }
+
+    func testAdapterIdentity() {
+        XCTAssertEqual(ELMEcho.adapterIdentity(ati: "ELM327 v1.4b", sti: "STN2255 v5.10.3"), "STN2255 v5.10.3")
+        XCTAssertEqual(ELMEcho.adapterIdentity(ati: "ELM327 v1.5", sti: "?"), "ELM327 v1.5")
+    }
+
+    func testInitKeepsEchoOn() {
+        XCTAssertTrue(ELMCommands.initSequence.contains("ATE1"))
+        XCTAssertFalse(ELMCommands.initSequence.contains("ATE0"))
+        XCTAssertEqual(ELMCommands.initSequence.first, "ATZ")
+    }
+
+    func testErrorDescriptions() {
+        XCTAssertEqual(ELMError.negativeResponse(service: 0x22, nrc: 0x31).description,
+                       "NRC 0x31 requestOutOfRange (DID unknown) (svc 0x22)")
+        XCTAssertEqual(ELMError.noData.description, "No data (ECU silent)")
+    }
+}
+
+final class CatalogV2Tests: XCTestCase {
+    func pid(_ f: TelemetryField) throws -> PIDDefinition {
+        try XCTUnwrap(try PIDCatalog.bundledMEB().pids.first { $0.field == f })
+    }
+
+    func testPackTempHasNoMinus40() throws {
+        // 0x02C7 = 711 -> 711/64 = 11.1 C (v1 decoded this as -28.9 C / -20 F)
+        XCTAssertEqual(try pid(.packTempMaxC).decoder.decode([0x02, 0xC7, 0x05])!, 11.109, accuracy: 0.01)
+    }
+
+    func testCurrentPositiveIsDischarge() throws {
+        // raw 149200 (0x000246D0) = 8 A out of the pack
+        XCTAssertEqual(try pid(.packCurrent).decoder.decode([0x00, 0x02, 0x46, 0xD0])!, 8, accuracy: 1e-9)
+        // raw 152000 = 20 A into the pack (regen / charge)
+        XCTAssertEqual(try pid(.packCurrent).decoder.decode([0x00, 0x02, 0x51, 0xC0])!, -20, accuracy: 1e-9)
+    }
+
+    func testSpeedComesFromBMS() throws {
+        XCTAssertEqual(try pid(.speedKph).ecu, "bms")
+    }
+
+    func testOutsideTempEnabledOn11BitClimate() throws {
+        let c = try PIDCatalog.bundledMEB()
+        let p = try pid(.outsideTempC)
+        XCTAssertTrue(p.enabled)
+        XCTAssertEqual(c.ecus[p.ecu]?.proto, .can11bit500)
+        XCTAssertEqual(p.decoder.decode([0x78])!, 10, accuracy: 1e-9)   // 120/2 - 50
+    }
+}
+
+final class SessionLogTests: XCTestCase {
+    func testWritesVisibleCR() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let log = SessionLog(directory: dir, header: "test")
+        log.record(.tx, "221E3B")
+        log.record(.rx, "221E3B\r621E3B05F4\r")
+        log.close()
+        let text = try String(contentsOf: log.url, encoding: .utf8)
+        XCTAssertTrue(text.contains(" TX 221E3B"))
+        XCTAssertTrue(text.contains(" RX 221E3B\\r621E3B05F4\\r"))
+        XCTAssertEqual(SessionLog.list(in: dir).count, 1)
+    }
+}

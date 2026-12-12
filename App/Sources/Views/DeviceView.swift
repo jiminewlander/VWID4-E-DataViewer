@@ -22,6 +22,9 @@ struct DeviceView: View {
                     if !model.useMock {
                         row("Adapter", model.stats.adapterID.isEmpty ? Fmt.dash : model.stats.adapterID)
                         row("Throughput", "\(Fmt.num(model.stats.requestsPerSecond, 1)) req/s · \(Fmt.num(model.stats.avgLatencyMs)) ms")
+                        if model.stats.staleReplies > 0 {
+                            row("Stale replies dropped", "\(model.stats.staleReplies)")
+                        }
                     }
                     Toggle("Use mock data", isOn: $model.useMock)
                     Button("Reconnect") { Task { await model.reconnect() } }
@@ -29,27 +32,32 @@ struct DeviceView: View {
 
                 Section {
                     ForEach(model.catalog.pids) { pid in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(pid.field.rawValue).font(DS.Typo.body)
-                                Text("\(model.catalog.ecus[pid.ecu]?.name ?? pid.ecu) · 22 \(pid.did) · \(Fmt.num(pid.pollHz, pid.pollHz < 1 ? 2 : 0)) Hz")
-                                    .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
-                            }
-                            Spacer()
-                            if !pid.enabled {
-                                Flag("Off", color: Palette.tertiary)
-                            } else if !pid.verified {
-                                Flag("Unverified", color: Palette.warn)
-                            }
-                            if let n = model.stats.errorsByPID[pid.id], n > 0 {
-                                Flag("\(n) err", color: Palette.warn)
-                            }
-                        }
+                        pidRow(pid, status: model.stats.pidStatus[pid.id])
                     }
                 } header: {
                     Text("Poll catalog")
                 } footer: {
-                    Text("Community-sourced MEB DIDs. Validate each against the car's own display before trusting it.")
+                    Text("Community-sourced MEB DIDs. Each row shows the last value or the last error (NRC = the ECU refused, No data = nobody answered, Timeout = adapter never replied). Validate values against the car's own display before trusting them.")
+                }
+
+                Section {
+                    if model.sessionLogs.isEmpty {
+                        Text("No sessions yet").foregroundStyle(Palette.secondary)
+                    }
+                    ForEach(model.sessionLogs.prefix(10)) { f in
+                        ShareLink(item: f.url) {
+                            HStack {
+                                Text(f.url.lastPathComponent).font(DS.Typo.body)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(f.bytes), countStyle: .file))
+                                    .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Raw OBD logs")
+                } footer: {
+                    Text("Every command and reply from the adapter, one file per connection. Share one after a car test. Pull to refresh.")
                 }
 
                 Section {
@@ -99,6 +107,35 @@ struct DeviceView: View {
             .navigationTitle("Device")
             .task { await model.refreshDrives() }
             .refreshable { await model.refreshDrives() }
+        }
+    }
+
+    private func pidRow(_ pid: PIDDefinition, status: PIDStatus?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(pid.field.rawValue).font(DS.Typo.body)
+                Spacer()
+                if !pid.enabled {
+                    Flag("Off", color: Palette.tertiary)
+                } else if let s = status, s.okCount > 0, !s.failingNow {
+                    Flag("OK \(s.okCount)", color: Palette.accent)
+                } else if let s = status, s.errorCount > 0 {
+                    Flag("\(s.errorCount) err", color: Palette.warn)
+                } else if !pid.verified {
+                    Flag("Unverified", color: Palette.tertiary)
+                }
+            }
+            Text("\(model.catalog.ecus[pid.ecu]?.name ?? pid.ecu) · 22 \(pid.did) · \(Fmt.num(pid.pollHz, pid.pollHz < 1 ? 2 : 0)) Hz")
+                .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
+            if let s = status {
+                if let v = s.lastValue {
+                    Text("Last: \(Fmt.num(v, 2))\(s.errorCount > 0 ? " · \(s.okCount) ok / \(s.errorCount) err" : "")")
+                        .font(DS.Typo.caption).foregroundStyle(Palette.secondary).monospacedDigit()
+                }
+                if let e = s.lastError, s.failingNow || s.okCount == 0 {
+                    Text(e).font(DS.Typo.caption).foregroundStyle(Palette.warn)
+                }
+            }
         }
     }
 
