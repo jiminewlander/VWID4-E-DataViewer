@@ -16,10 +16,19 @@ actor ELMSession {
 
     func initialize() async throws {
         currentECU = nil
+        var ati = "", sti = ""
         for cmd in ELMCommands.initSequence {
-            let reply = try await transport.send(cmd, timeout: cmd == "ATZ" ? 3 : 1)
-            if cmd == "ATZ" || cmd == "STI" { adapterID += reply.trimmingCharacters(in: .whitespacesAndNewlines) + " " }
+            let reply: String
+            if cmd == "ATZ" {
+                // Echo state before the reset is unknown (another app may have left E0), so wait for the banner.
+                reply = try await transport.send(cmd, timeout: 4, accept: { ELMEcho.isResetBanner($0) })
+            } else {
+                reply = try await transport.send(cmd, timeout: 1.5)
+            }
+            if cmd == "ATI" { ati = reply }
+            if cmd == "STI" { sti = reply }
         }
+        adapterID = ELMEcho.adapterIdentity(ati: ati, sti: sti)
     }
 
     var selectedECU: String? { currentECU }
@@ -32,15 +41,22 @@ actor ELMSession {
         for cmd in ELMCommands.select(ecu, previous: prev) {
             let reply = try await transport.send(cmd)
             if cmd.hasPrefix("AT"), reply.contains("?") { throw ELMError.adapterError("\(cmd) -> ?") }
+            if cmd == "1003" {
+                // Positive 50 03 or a pending; a negative here means 0x22 will fail too, so surface it.
+                if let msg = try? ELMResponseParser.messages(from: reply).last, msg.first == 0x7F, msg.count >= 3 {
+                    throw ELMError.negativeResponse(service: msg[1], nrc: msg[2])
+                }
+            }
         }
         currentECU = ecuKey
     }
 
-    func read(_ pid: PIDDefinition) async throws -> Double {
+    /// Returns the decoded value and the raw reply (for the session log).
+    func read(_ pid: PIDDefinition) async throws -> (value: Double, raw: String) {
         try await select(ecuKey: pid.ecu)
         let raw = try await transport.send(ELMCommands.readDID(pid.did))
         let payload = try ELMResponseParser.readDIDPayload(raw: raw, did: pid.did)
-        guard let v = pid.decoder.decode(payload) else { throw ELMError.unexpectedResponse(raw) }
-        return v
+        guard let v = pid.decoder.decode(payload) else { throw ELMError.decodeFailed(payloadBytes: payload.count) }
+        return (v, raw)
     }
 }

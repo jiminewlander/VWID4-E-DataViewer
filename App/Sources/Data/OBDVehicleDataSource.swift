@@ -1,11 +1,43 @@
 import Foundation
 import ID4Core
 
+/// Per-DID health, shown on the Device screen so a car test says *why* a DID fails.
+struct PIDStatus: Sendable, Equatable {
+    var okCount = 0
+    var errorCount = 0
+    var lastValue: Double?
+    var lastError: String?
+    var lastOK: Date?
+    var lastErrorAt: Date?
+
+    /// The most recent outcome was an error.
+    var failingNow: Bool {
+        guard let e = lastErrorAt else { return false }
+        return lastOK.map { e > $0 } ?? true
+    }
+}
+
 struct PollStats: Sendable, Equatable {
     var requestsPerSecond: Double = 0
     var avgLatencyMs: Double = 0
-    var errorsByPID: [String: Int] = [:]
+    var pidStatus: [String: PIDStatus] = [:]
     var adapterID: String = ""
+    var staleReplies = 0
+}
+
+enum SessionLogs {
+    static var directory: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("obd-logs", isDirectory: true)
+    }
+}
+
+/// Tiny lock-protected counter for the BLE-queue traffic tap.
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func increment() { lock.withLock { n += 1 } }
+    var value: Int { lock.withLock { n } }
 }
 
 /// Live source: OBDLink CX -> ELMSession -> PollScheduler. Reconnects with backoff.
@@ -65,14 +97,27 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     }
 
     private func runOnce() async throws {
+        let log = SessionLog(directory: SessionLogs.directory,
+                             header: "ID4Energy OBD session, catalog v\(catalog.version), \(catalog.vehicle)")
+        defer { transport.onTraffic = nil; log.close() }
+        let staleCounter = Counter()
+        transport.onTraffic = { kind, text in
+            if kind == .stale || kind == .unsolicited { staleCounter.increment() }
+            log.record(kind, text)
+        }
+        log.record(.info, "connecting")
         try await transport.connect()
+        log.record(.info, "connected to \(transport.peripheralName)")
         emit(.initializing)
         let session = ELMSession(transport: transport, catalog: catalog)
         try await session.initialize()
+        let adapter = await session.adapterID
+        log.record(.info, "adapter: \(adapter)")
         emit(.streaming(name: transport.peripheralName))
 
         var scheduler = PollScheduler(pids: catalog.enabledPIDs)
-        var stats = PollStats(adapterID: await session.adapterID)
+        var stats = PollStats(adapterID: adapter)
+        onStats?(stats)
         var windowStart = Date(), windowCount = 0, latencySum = 0.0
         var consecutiveTimeouts = 0
 
@@ -87,16 +132,31 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
             for pid in batch.pids {
                 let t0 = Date()
                 do {
-                    sample[pid.field] = try await session.read(pid)
+                    let r = try await session.read(pid)
+                    sample[pid.field] = r.value
+                    stats.pidStatus[pid.id, default: PIDStatus()].okCount += 1
+                    stats.pidStatus[pid.id]?.lastValue = r.value
+                    stats.pidStatus[pid.id]?.lastOK = Date()
+                    log.record(.ok, "\(pid.id) \(pid.field.rawValue)=\(r.value)")
                     consecutiveTimeouts = 0
-                } catch ELMError.timeout {
-                    stats.errorsByPID[pid.id, default: 0] += 1
-                    consecutiveTimeouts += 1
-                    // Car asleep or link dead: bail out and let the outer loop reconnect.
-                    if consecutiveTimeouts >= 5 { throw ELMError.timeout }
-                } catch is ELMError {
-                    // NO DATA / NRC on one DID shouldn't kill the session.
-                    stats.errorsByPID[pid.id, default: 0] += 1
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch OBDLinkTransport.TransportError.disconnected {
+                    throw OBDLinkTransport.TransportError.disconnected
+                } catch ELMError.notConnected {
+                    throw ELMError.notConnected
+                } catch {
+                    // NO DATA / NRC / decode on one DID shouldn't kill the session; a timeout streak does.
+                    let reason = (error as? ELMError)?.description ?? String(describing: error)
+                    stats.pidStatus[pid.id, default: PIDStatus()].errorCount += 1
+                    stats.pidStatus[pid.id]?.lastError = reason
+                    stats.pidStatus[pid.id]?.lastErrorAt = Date()
+                    log.record(.err, "\(pid.id) \(pid.field.rawValue): \(reason)")
+                    if case ELMError.timeout = error {
+                        consecutiveTimeouts += 1
+                        // Car asleep or link dead: bail out and let the outer loop reconnect.
+                        if consecutiveTimeouts >= 5 { throw ELMError.timeout }
+                    }
                 }
                 scheduler.markPolled(pid, at: Date())
                 windowCount += 1
@@ -109,7 +169,9 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
             if elapsed >= 2 {
                 stats.requestsPerSecond = Double(windowCount) / elapsed
                 stats.avgLatencyMs = windowCount > 0 ? latencySum / Double(windowCount) * 1000 : 0
+                stats.staleReplies = staleCounter.value
                 onStats?(stats)
+                log.flush()
                 windowStart = Date(); windowCount = 0; latencySum = 0
             }
         }

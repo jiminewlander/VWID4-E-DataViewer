@@ -15,6 +15,8 @@ final class OBDLinkTransport: NSObject, @unchecked Sendable {
 
     var onStateChange: (@Sendable (ConnectionState) -> Void)?
     var onDisconnect: (@Sendable () -> Void)?
+    /// Raw traffic tap for the session log. Called on the BLE queue.
+    var onTraffic: (@Sendable (SessionLog.Kind, String) -> Void)?
     private(set) var peripheralName: String = "OBDLink CX"
 
     private let queue = DispatchQueue(label: "obdlink.ble")
@@ -24,7 +26,13 @@ final class OBDLinkTransport: NSObject, @unchecked Sendable {
 
     private var poweredOnWaiters: [CheckedContinuation<Void, Error>] = []
     private var connectCont: CheckedContinuation<Void, Error>?
-    private var pending: (id: Int, cont: CheckedContinuation<String, Error>)?
+    private struct Pending {
+        let id: Int
+        let command: String
+        let accept: @Sendable (String) -> Bool
+        let cont: CheckedContinuation<String, Error>
+    }
+    private var pending: Pending?
     private var requestSeq = 0
     private var connectSeq = 0
     private var rxBuffer = Data()
@@ -72,8 +80,13 @@ final class OBDLinkTransport: NSObject, @unchecked Sendable {
         }
     }
 
-    /// Send one command, return everything up to the `>` prompt. One request in flight at a time.
-    func send(_ command: String, timeout: TimeInterval = 1.5) async throws -> String {
+    /// Send one command and return its reply (text before the `>` prompt) with the echo line removed.
+    /// One request in flight at a time. A prompt-terminated chunk is only taken as the reply if `accept`
+    /// passes (default: first line is the echoed command); anything else is a leftover from an earlier
+    /// request or from before we connected, so it is logged as STALE and dropped. This is what keeps
+    /// replies from shifting by one after a timeout.
+    func send(_ command: String, timeout: TimeInterval = 1.5,
+              accept: (@Sendable (String) -> Bool)? = nil) async throws -> String {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
             queue.async {
                 guard let p = self.peripheral, let w = self.writeChar else {
@@ -82,8 +95,10 @@ final class OBDLinkTransport: NSObject, @unchecked Sendable {
                 guard self.pending == nil else { c.resume(throwing: TransportError.busy); return }
                 self.requestSeq += 1
                 let id = self.requestSeq
-                self.pending = (id, c)
-                self.rxBuffer.removeAll(keepingCapacity: true)
+                self.pending = Pending(id: id, command: command,
+                                       accept: accept ?? { ELMEcho.matches($0, command: command) }, cont: c)
+                // Keep (don't clear) rxBuffer: a partial leftover reply must still be framed and discarded as STALE.
+                self.onTraffic?(.tx, command)
 
                 let data = Data((command + "\r").utf8)
                 let type: CBCharacteristicWriteType = w.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
@@ -98,6 +113,8 @@ final class OBDLinkTransport: NSObject, @unchecked Sendable {
                 self.queue.asyncAfter(deadline: .now() + timeout) {
                     guard let pend = self.pending, pend.id == id else { return }
                     self.pending = nil
+                    let partial = String(decoding: self.rxBuffer, as: UTF8.self)
+                    self.onTraffic?(.timeout, "\(command) after \(timeout)s, partial=\(partial)")
                     pend.cont.resume(throwing: ELMError.timeout)
                 }
             }
@@ -135,6 +152,7 @@ final class OBDLinkTransport: NSObject, @unchecked Sendable {
 
     private func failPending(_ error: Error) {
         if let p = pending { pending = nil; p.cont.resume(throwing: error) }
+        rxBuffer.removeAll(keepingCapacity: true)
     }
 }
 
@@ -204,9 +222,15 @@ extension OBDLinkTransport: CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
         guard c.uuid == Self.notifyUUID, let data = c.value else { return }
         rxBuffer.append(data)
-        guard let prompt = rxBuffer.firstIndex(of: UInt8(ascii: ">")) else { return }
-        let text = String(decoding: rxBuffer[rxBuffer.startIndex..<prompt], as: UTF8.self)
-        rxBuffer.removeAll(keepingCapacity: true)
-        if let p = pending { pending = nil; p.cont.resume(returning: text) }
+        // One notification can hold several prompt-terminated chunks (stale + real); handle each.
+        while let prompt = rxBuffer.firstIndex(of: UInt8(ascii: ">")) {
+            let text = String(decoding: rxBuffer[rxBuffer.startIndex..<prompt], as: UTF8.self)
+            rxBuffer.removeSubrange(rxBuffer.startIndex...prompt)
+            guard let p = pending else { onTraffic?(.unsolicited, text); continue }
+            guard p.accept(text) else { onTraffic?(.stale, text); continue }
+            pending = nil
+            onTraffic?(.rx, text)
+            p.cont.resume(returning: ELMEcho.strip(text, command: p.command))
+        }
     }
 }

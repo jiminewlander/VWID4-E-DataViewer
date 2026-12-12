@@ -27,6 +27,7 @@ Packages/ID4Core/           pure Swift, unit-tested, no UIKit/CoreBluetooth
   Telemetry.swift           TelemetrySample, ConnectionState, VehicleDataSource protocol
   PIDCatalog.swift          ECU addressing + DID decoders, loaded from JSON
   Resources/meb_catalog.json   MEB DIDs (ALL UNVERIFIED)
+  SessionLog.swift          raw adapter traffic log, one file per connection
   ELMProtocol.swift         AT command builder + ELM/ISO-TP response parser
   PollScheduler.swift       per-DID rates, ECU grouping to minimise header switches
   EnergyModel.swift         power/speed integration, rolling Wh/mi, range
@@ -68,10 +69,13 @@ Trip screen pulls the forecast for the phone's location (city-level, When-In-Use
 ## OBD notes
 
 - Link: CX GATT per OBDLink's adapter notes (FFF0/FFF1/FFF2, max MTU 247, no queued writes). First subscribe triggers iOS pairing; the CX only allows bonding for 5 min after power-on.
-- Adapter config: `ATE0 ATL0 ATS0 ATH0 ATCAF1 ATAT1 ATST32`, then per ECU `ATSP6|7`, `ATCP/ATSH`, `ATCRA`, `ATFCSH/ATFCSD300000/ATFCSM1`.
-- MEB BMS/gateway are 29-bit (`17FC00xx` → `17FE00xx`); some ECUs (e.g. 0x710) are 11-bit and need `10 03` first.
+- Adapter config: `ATZ ATE1 ATL0 ATS0 ATH0 ATCAF1 ATAT1 ATST64 ATI STI`, then per ECU `ATSP6|7`, `ATCP/ATSH`, `ATCRA`, `ATFCSH/ATFCSD300000/ATFCSM1`.
+- **Echo stays on on purpose.** The transport only accepts a reply whose first line is the echoed command; anything else is logged as `STALE` and dropped. Without this, one leftover or late reply shifts every later reply by one request (that's what broke the first car test: the CX still had buffered OBD frames, and every DID got its neighbour's reply).
+- ECUs (catalog v2): BMS `17FC007B` (V, A, SoC, temps, speed), gateway `17FC0076` (odometer, HV aux power), DC-DC `17FC00B9` (12 V), Climatronic 11-bit `746/7B0` (outside temp).
+- **Raw logs:** every connection writes `Documents/obd-logs/obd-session-*.log` (TX/RX/STALE/TIMEOUT/OK/ERR lines). Share from Device → Raw OBD logs, or grab them in the Files app.
+- Device → Poll catalog shows per-DID last value, ok/err counts and the last error (`NRC 0x31 requestOutOfRange` = ECU doesn't know the DID, `No data` = nothing answered on that header, `Timeout` = adapter never sent a prompt).
 - **Read-only.** Only service 0x22 (and 0x10 03 where an ECU requires it) is ever sent.
-- Every DID in `meb_catalog.json` is `verified: false`. Outside temp and HVAC power are placeholders and disabled until found on the car. Validate SoC, V, A and temps against the car's display before trusting the numbers. `packCurrent` sign is unconfirmed.
+- Every DID in `meb_catalog.json` is `verified: false`. Sources: evDash `CarVWID3.cpp`, WiCAN `ev_meb.json`, and the community "VW MEB UDS PIDs list". Validate SoC, V, A and temps against the car's display before trusting the numbers.
 
 ## Not in v1
 
