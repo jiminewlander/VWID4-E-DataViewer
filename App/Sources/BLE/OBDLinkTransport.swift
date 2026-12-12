@@ -44,39 +44,48 @@ final class OBDLinkTransport: NSObject, @unchecked Sendable {
 
     // MARK: Public API
 
-    func connect(timeout: TimeInterval = 20) async throws {
+    /// Connect to the CX. A remembered adapter gets a pending CoreBluetooth connection with no
+    /// timeout: iOS completes it whenever the CX comes back in range (car turned on), even with the
+    /// app in the background, at no battery cost. Without one, scan for `scanTimeout` and throw
+    /// `connectTimeout` so the caller can back off and retry.
+    func connect(scanTimeout: TimeInterval = 20) async throws {
         try await waitForPoweredOn()
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
             queue.async {
                 self.connectSeq += 1
                 let seq = self.connectSeq
                 self.connectCont = c
-                self.onStateChange?(.scanning)
                 if let id = UserDefaults.standard.string(forKey: Self.lastPeripheralKey).flatMap(UUID.init(uuidString:)),
                    let known = self.central.retrievePeripherals(withIdentifiers: [id]).first {
-                    self.attach(known)
-                } else {
-                    // CX may not put FFF0 in its advert, so scan wide and match name or service.
-                    self.central.scanForPeripherals(withServices: nil)
+                    self.attach(known, waiting: true)
+                    return
                 }
-                self.queue.asyncAfter(deadline: .now() + timeout) {
+                self.onStateChange?(.scanning)
+                // CX may not put FFF0 in its advert, so scan wide and match name or service.
+                self.central.scanForPeripherals(withServices: nil)
+                self.queue.asyncAfter(deadline: .now() + scanTimeout) {
                     guard seq == self.connectSeq, let c = self.connectCont else { return }
                     self.connectCont = nil
                     self.central.stopScan()
-                    // A remembered-but-absent dongle leaves connect() pending forever; cancel it.
                     if let p = self.peripheral, p.state != .connected { self.central.cancelPeripheralConnection(p) }
-                    // Forget it so the next attempt falls back to a fresh scan.
-                    UserDefaults.standard.removeObject(forKey: Self.lastPeripheralKey)
                     c.resume(throwing: TransportError.connectTimeout)
                 }
             }
         }
     }
 
+    /// Drop the remembered adapter so the next connect() does a fresh scan (manual Reconnect).
+    func forgetRememberedAdapter() {
+        UserDefaults.standard.removeObject(forKey: Self.lastPeripheralKey)
+    }
+
     func disconnect() {
         queue.async {
+            self.central.stopScan()
             if let p = self.peripheral { self.central.cancelPeripheralConnection(p) }
             self.failPending(TransportError.disconnected)
+            // Cancelling a *pending* connect doesn't reliably call back; release the waiter here.
+            self.finishConnect(.failure(TransportError.disconnected))
         }
     }
 
@@ -135,12 +144,12 @@ final class OBDLinkTransport: NSObject, @unchecked Sendable {
         }
     }
 
-    private func attach(_ p: CBPeripheral) {
+    private func attach(_ p: CBPeripheral, waiting: Bool = false) {
         central.stopScan()
         peripheral = p
         peripheralName = p.name ?? "OBDLink CX"
         p.delegate = self
-        onStateChange?(.connecting(name: peripheralName))
+        onStateChange?(waiting ? .waiting("Waiting for \(peripheralName)") : .connecting(name: peripheralName))
         central.connect(p)
     }
 
@@ -181,6 +190,7 @@ extension OBDLinkTransport: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
+        onStateChange?(.connecting(name: peripheralName))
         UserDefaults.standard.set(p.identifier.uuidString, forKey: Self.lastPeripheralKey)
         p.discoverServices([Self.serviceUUID])
     }

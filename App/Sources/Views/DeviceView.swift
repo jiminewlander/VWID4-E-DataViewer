@@ -22,6 +22,10 @@ struct DeviceView: View {
                     if !model.useMock {
                         row("Adapter", model.stats.adapterID.isEmpty ? Fmt.dash : model.stats.adapterID)
                         row("Throughput", "\(Fmt.num(model.stats.requestsPerSecond, 1)) req/s · \(Fmt.num(model.stats.avgLatencyMs)) ms")
+                        // Cross-check vs the VW app (km DID shown in miles, raw km alongside).
+                        row("Odometer", model.latest[.odometerKm].map {
+                            "\(Fmt.num($0 / Units.kmPerMile)) mi · \(Fmt.num($0)) km"
+                        } ?? Fmt.dash)
                         if model.stats.staleReplies > 0 {
                             row("Stale replies dropped", "\(model.stats.staleReplies)")
                         }

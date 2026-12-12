@@ -35,6 +35,13 @@ final class AppModel {
     private(set) var energy = EnergyModel(usableKWh: 77)
     private(set) var stats = PollStats()
     private(set) var drives: [DriveLogger.DriveFile] = []
+    /// Rolling history + drive list. Persisted to disk in real (OBD) mode only; mock gets a scratch copy.
+    private(set) var book = DriveBook()
+    private var bookIsPersistent = false
+    private var bookDirty = false
+    private var bookSavedAt = Date.distantPast
+    static let bookURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("drive-book.json")
     private(set) var sessionLogs: [SessionLog.File] = []
     /// Trip being tracked on the Live Activity (arrival SoC). nil = show range instead.
     private(set) var activeTrip: TripPlan?
@@ -67,6 +74,7 @@ final class AppModel {
     }
 
     private func start(mockStartSoC: Double?) async {
+        loadBook()
         let src: any VehicleDataSource
         if useMock {
             if mockStartSoC == nil, activeTrip == nil, UserDefaults.standard.bool(forKey: "demoTrip") {
@@ -96,23 +104,84 @@ final class AppModel {
 
     func restart() async {
         await stopSource()
-        energy.resetDrive()
         await start()
     }
 
-    func reconnect() async { await restart() }
+    /// Manual Reconnect: also forgets the remembered adapter so a fresh scan can find a different CX.
+    /// The drive in progress continues (same 10 min rule as an automatic reconnect).
+    func reconnect() async {
+        (source as? OBDVehicleDataSource)?.forgetAdapter()
+        await restart()
+    }
 
     private func stopSource() async {
         consumers.forEach { $0.cancel() }
         consumers = []
         await source?.stop()
         source = nil
+        saveBook(force: true)
         await logger.endDrive()
         await liveActivity.end()
     }
 
+    // MARK: Drive book (persisted history)
+
+    /// (Re)load history for the current mode. Real mode reads disk; mock starts empty so demo data
+    /// never pollutes real averages.
+    private func loadBook() {
+        energy = EnergyModel(usableKWh: usableKWh)
+        bookDirty = false
+        guard !useMock else { book = DriveBook(); bookIsPersistent = false; return }
+        let url = Self.bookURL
+        if let b = DriveBook.load(from: url) {
+            book = b
+        } else {
+            if FileManager.default.fileExists(atPath: url.path) {   // unreadable: keep it aside, don't overwrite
+                try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("bad-\(Int(Date().timeIntervalSince1970))"))
+            }
+            book = DriveBook()
+        }
+        bookIsPersistent = true
+        if book.current != nil, book.needsNewDrive(at: Date()) { book.finishCurrent(); bookDirty = true }  // ended while app was closed
+        energy.restore(book.history)
+        if let c = book.current {
+            energy.restoreDrive(distanceMi: c.distanceMi, energyKWh: c.energyKWh, hvacKWh: c.hvacKWh)
+        }
+    }
+
+    /// Debounced: at most every 30 s while driving, immediately on disconnect/background/stop.
+    private func saveBook(force: Bool = false) {
+        guard bookIsPersistent, bookDirty, force || Date().timeIntervalSince(bookSavedAt) > 30 else { return }
+        do {
+            try book.save(to: Self.bookURL)
+            bookDirty = false
+            bookSavedAt = Date()
+        } catch {
+            bookSavedAt = Date()   // disk full etc.: retry on the next window, don't spin
+        }
+    }
+
+    /// Finished drives, newest first, and the one in progress (if any).
+    var finishedDrives: [DriveSummary] { book.drives }
+    var currentDrive: DriveSummary? { book.current }
+
+    func recentDrives(limit: Int) -> [DriveSummary] {
+        var out: [DriveSummary] = []
+        if let c = book.current, c.distanceMi >= DriveBook.minDriveMi { out.append(c) }
+        out.append(contentsOf: book.drives.prefix(limit))
+        return Array(out.prefix(limit))
+    }
+
     private func ingest(_ s: TelemetrySample) async {
+        if book.needsNewDrive(at: s.timestamp) {
+            if book.current != nil { energy.resetDrive() }
+            book.beginDrive(at: s.timestamp)
+            await logger.endDrive()   // one CSV per drive
+        }
         energy.ingest(s)
+        book.update(from: energy)
+        bookDirty = true
+        saveBook()
         activeTrip?.advance(driveDistanceMi: energy.driveDistanceMi)
         tripTracker?.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
                             driveHvacKWh: energy.driveHvacKWh, socPercent: latest[.socPercent], at: latest.timestamp)
@@ -123,6 +192,7 @@ final class AppModel {
     private func connectionChanged(_ st: ConnectionState) {
         let wasStreaming = isStreaming
         connection = st
+        if wasStreaming && !isStreaming { saveBook(force: true) }
         if isStreaming && !wasStreaming { liveActivity.resetDismissal() }
         liveActivity.update(liveActivityState(), force: true)
         autoStartLiveActivityIfNeeded()
@@ -137,6 +207,7 @@ final class AppModel {
 
     func scenePhaseChanged(active: Bool) {
         isForeground = active
+        if !active { saveBook(force: true) }
         if active {
             autoStartLiveActivityIfNeeded()
             Task { await refreshWeather() }   // cheap: the service only hits the network every 30 min per cell
@@ -179,7 +250,6 @@ final class AppModel {
     func startSimulatedTrip(drivenMi: Double = 60) async {
         guard useMock else { return }
         await stopSource()
-        energy.resetDrive()
         let plan = TripPlan(distanceMi: 98, cruiseMph: 65, outsideTempF: 34, headwindMph: 8,
                             hvacKW: 2.3, hvacOn: true, drivenMi: drivenMi)
         var input = tripInput(for: plan, distanceMi: plan.distanceMi)
