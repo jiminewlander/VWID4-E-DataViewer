@@ -9,11 +9,17 @@ public enum Units {
 }
 
 /// Integrates power and speed into distance/energy, and derives Wh/mi + range.
-/// Distance-indexed so "last 10/30/100 mi" windows are cheap. Not thread-safe: own it from one actor.
+/// Two layers: per-drive counters (reset each drive) and a rolling, distance-indexed history that
+/// spans drives and app restarts (see `EnergyHistory`), so "last 10/30/100 mi" keeps building up.
+/// Not thread-safe: own it from one actor.
 public struct EnergyModel: Sendable {
-    public struct Point: Sendable, Equatable {
-        public var distanceMi: Double   // cumulative
+    public struct Point: Sendable, Equatable, Codable {
+        public var distanceMi: Double   // cumulative over all tracked driving
         public var energyKWh: Double    // cumulative, net (regen subtracts)
+        public init(distanceMi: Double, energyKWh: Double) {
+            self.distanceMi = distanceMi
+            self.energyKWh = energyKWh
+        }
     }
 
     public var usableKWh: Double
@@ -24,6 +30,9 @@ public struct EnergyModel: Sendable {
     public private(set) var driveDistanceMi: Double = 0
     public private(set) var driveEnergyKWh: Double = 0
     public private(set) var driveHvacKWh: Double = 0
+    /// Lifetime counters behind `history`; only ever grow.
+    public private(set) var totalDistanceMi: Double = 0
+    public private(set) var totalEnergyKWh: Double = 0
     public private(set) var history: [Point] = []
 
     private var lastTimestamp: Date?
@@ -46,22 +55,51 @@ public struct EnergyModel: Sendable {
         guard dt <= maxGap else { return }
 
         let hours = dt / 3600
-        if let kw = merged.packPowerKW { driveEnergyKWh += kw * hours }
+        if let kw = merged.packPowerKW { driveEnergyKWh += kw * hours; totalEnergyKWh += kw * hours }
         if let hv = merged[.hvacPowerKW] { driveHvacKWh += hv * hours }
-        if let kph = merged[.speedKph] { driveDistanceMi += kph / Units.kmPerMile * hours }
+        if let kph = merged[.speedKph] {
+            let d = kph / Units.kmPerMile * hours
+            driveDistanceMi += d
+            totalDistanceMi += d
+        }
 
-        if driveDistanceMi - lastHistoryDistance >= historyResolutionMi {
-            history.append(Point(distanceMi: driveDistanceMi, energyKWh: driveEnergyKWh))
-            lastHistoryDistance = driveDistanceMi
-            if let first = history.first, driveDistanceMi - first.distanceMi > historyMaxMi {
+        if totalDistanceMi - lastHistoryDistance >= historyResolutionMi {
+            history.append(Point(distanceMi: totalDistanceMi, energyKWh: totalEnergyKWh))
+            lastHistoryDistance = totalDistanceMi
+            if let first = history.first, totalDistanceMi - first.distanceMi > historyMaxMi {
                 history.removeFirst(max(1, history.count / 10))
             }
         }
     }
 
+    /// Starts a new drive. The rolling history (and so the 10/30/100 mi averages) carries over.
     public mutating func resetDrive() {
         driveDistanceMi = 0; driveEnergyKWh = 0; driveHvacKWh = 0
-        history = []; lastHistoryDistance = -1; lastTimestamp = nil
+        lastTimestamp = nil
+    }
+
+    /// Clears everything, history included (mock mode, tests).
+    public mutating func resetAll() {
+        self = EnergyModel(usableKWh: usableKWh)
+    }
+
+    // MARK: Persistence
+
+    public var historySnapshot: EnergyHistory {
+        EnergyHistory(points: history, totalDistanceMi: totalDistanceMi, totalEnergyKWh: totalEnergyKWh)
+    }
+
+    /// Load saved rolling history (call before the first sample).
+    public mutating func restore(_ h: EnergyHistory) {
+        history = h.points
+        totalDistanceMi = max(h.totalDistanceMi, h.points.last?.distanceMi ?? 0)
+        totalEnergyKWh = h.points.isEmpty ? h.totalEnergyKWh : max(h.totalEnergyKWh, h.points.last!.energyKWh)
+        lastHistoryDistance = history.last?.distanceMi ?? -1
+    }
+
+    /// Continue a drive that was interrupted by an app restart.
+    public mutating func restoreDrive(distanceMi: Double, energyKWh: Double, hvacKWh: Double) {
+        driveDistanceMi = distanceMi; driveEnergyKWh = energyKWh; driveHvacKWh = hvacKWh
     }
 
     // MARK: Derived
@@ -78,6 +116,12 @@ public struct EnergyModel: Sendable {
         driveDistanceMi > 0.2 ? driveEnergyKWh * 1000 / driveDistanceMi : nil
     }
 
+    /// Miles of history actually available for a window (<= `miles`).
+    public func availableMi(window miles: Double) -> Double {
+        guard let first = history.first, let last = history.last else { return 0 }
+        return min(miles, last.distanceMi - first.distanceMi)
+    }
+
     /// Wh/mi over the last `miles` of distance. Falls back to whatever history exists.
     public func rollingWhPerMi(miles: Double) -> Double? {
         guard let last = history.last else { return nil }
@@ -89,23 +133,31 @@ public struct EnergyModel: Sendable {
 
     public struct SeriesPoint: Sendable, Equatable, Identifiable {
         public var id: Double { distanceAgoMi }
+        /// Bucket midpoint, miles before the latest point.
         public var distanceAgoMi: Double
         public var whPerMi: Double
     }
 
-    /// Series for charting: Wh/mi per bucket over the last `miles`.
+    /// Series for charting: Wh/mi per bucket over the last `miles`, or over the history that exists
+    /// if that's shorter (a 0.7 mi drive still gives a line, not one lonely bucket).
+    /// Buckets are never narrower than the 0.1 mi history resolution.
     public func series(miles: Double, buckets: Int = 20) -> [SeriesPoint] {
-        guard let last = history.last, buckets > 0 else { return [] }
-        let step = miles / Double(buckets)
+        guard let first = history.first, let last = history.last, buckets > 0 else { return [] }
+        let span = min(miles, last.distanceMi - first.distanceMi)
+        guard span >= 2 * historyResolutionMi else { return [] }
+        let step = max(span / Double(buckets), historyResolutionMi)
+        let floor = last.distanceMi - span
         var out: [SeriesPoint] = []
-        for i in 0..<buckets {
-            let hi = last.distanceMi - Double(i) * step
-            let lo = hi - step
-            guard let a = history.last(where: { $0.distanceMi <= lo }),
-                  let b = history.last(where: { $0.distanceMi <= hi }),
-                  b.distanceMi - a.distanceMi > 0.05 else { continue }
-            out.append(SeriesPoint(distanceAgoMi: last.distanceMi - hi,
-                                   whPerMi: (b.energyKWh - a.energyKWh) * 1000 / (b.distanceMi - a.distanceMi)))
+        var hi = last.distanceMi
+        while hi - floor > step / 2 {
+            let lo = max(hi - step, floor)
+            if let a = history.last(where: { $0.distanceMi <= lo + 1e-9 }) ?? history.first,
+               let b = history.last(where: { $0.distanceMi <= hi + 1e-9 }),
+               b.distanceMi - a.distanceMi > historyResolutionMi / 2 {
+                out.append(SeriesPoint(distanceAgoMi: last.distanceMi - (a.distanceMi + b.distanceMi) / 2,
+                                       whPerMi: (b.energyKWh - a.energyKWh) * 1000 / (b.distanceMi - a.distanceMi)))
+            }
+            hi = lo
         }
         return out.reversed()
     }
@@ -115,5 +167,17 @@ public struct EnergyModel: Sendable {
     public func projectedRangeMi(windowMi: Double = 30) -> Double? {
         guard let kwh = remainingKWh, let whmi = rollingWhPerMi(miles: windowMi) ?? driveWhPerMi, whmi > 50 else { return nil }
         return kwh * 1000 / whmi
+    }
+}
+
+/// Rolling history as saved to disk.
+public struct EnergyHistory: Codable, Sendable, Equatable {
+    public var points: [EnergyModel.Point]
+    public var totalDistanceMi: Double
+    public var totalEnergyKWh: Double
+    public init(points: [EnergyModel.Point] = [], totalDistanceMi: Double = 0, totalEnergyKWh: Double = 0) {
+        self.points = points
+        self.totalDistanceMi = totalDistanceMi
+        self.totalEnergyKWh = totalEnergyKWh
     }
 }

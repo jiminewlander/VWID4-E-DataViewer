@@ -14,6 +14,10 @@ struct LiveView: View {
                     StatusPill(state: model.connection, isMock: model.useMock)
                 }
 
+                if !model.useMock, !model.isStreaming {
+                    ConnectionHint(state: model.connection)
+                }
+
                 // Hero: the one big number.
                 VStack(alignment: .leading, spacing: DS.Space.s) {
                     Text((kw ?? 0) < 0 ? "Regen" : "Power").dsLabel()
@@ -120,7 +124,30 @@ struct StatusPill: View {
         switch state {
         case .streaming: Palette.accent
         case .failed: Palette.warn
+        case .waiting: Palette.secondary
         default: Palette.tertiary
+        }
+    }
+}
+
+/// One calm line under the header while not streaming. Values below are the last ones seen.
+struct ConnectionHint: View {
+    let state: ConnectionState
+
+    var body: some View {
+        Text(text)
+            .font(DS.Typo.caption)
+            .foregroundStyle(isError ? Palette.warn : Palette.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var isError: Bool { if case .failed = state { return true }; return false }
+
+    private var text: String {
+        switch state {
+        case .failed(let why): "\(why). Showing last values."
+        case .idle: "Not connected. Showing last values."
+        default: "Reconnects on its own when the CX is in range and the car is on. Showing last values."
         }
     }
 }

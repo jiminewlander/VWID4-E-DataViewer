@@ -1,3 +1,4 @@
+import CoreBluetooth
 import Foundation
 import ID4Core
 
@@ -40,7 +41,7 @@ final class Counter: @unchecked Sendable {
     var value: Int { lock.withLock { n } }
 }
 
-/// Live source: OBDLink CX -> ELMSession -> PollScheduler. Reconnects with backoff.
+/// Live source: OBDLink CX -> ELMSession -> PollScheduler. Reconnects on its own (see `recovery`).
 final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     let name = "OBDLink CX"
     let catalog: PIDCatalog
@@ -71,15 +72,17 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     func start() async {
         await stop()
         let t = Task { [weak self] in
-            var backoff: UInt64 = 2
+            var backoff: Double = 2
             while !Task.isCancelled, let self {
                 do {
                     try await self.runOnce()
                 } catch is CancellationError {
                     return
                 } catch {
-                    self.emit(.failed(String(describing: error)))
-                    try? await Task.sleep(nanoseconds: backoff * 1_000_000_000)
+                    if Task.isCancelled { return }
+                    let (state, delay) = Self.recovery(for: error, backoff: backoff)
+                    self.emit(state)
+                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     backoff = min(backoff * 2, 30)
                     continue
                 }
@@ -89,6 +92,38 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
         lock.withLock { loop = t }
     }
 
+    /// What to show and how long to wait after a session ends. Losing the adapter or the car is
+    /// normal (walked away, car off), so it's a calm `.waiting`; only Bluetooth itself is an error.
+    static func recovery(for error: Error, backoff: Double) -> (ConnectionState, Double) {
+        if let t = error as? OBDLinkTransport.TransportError {
+            switch t {
+            case .disconnected, .busy:
+                // Retry right away: connect() parks a pending connection that fires when the CX is back.
+                return (.waiting("Disconnected · reconnecting"), 1)
+            case .connectTimeout:
+                return (.waiting("Looking for OBDLink CX"), backoff)
+            case .bluetoothUnavailable(let st):
+                switch st {
+                case .poweredOff: return (.failed("Bluetooth is off"), backoff)
+                case .unauthorized: return (.failed("Bluetooth permission denied (Settings › ID.4 Energy)"), 30)
+                case .unsupported: return (.failed("Bluetooth LE not supported"), 30)
+                default: return (.waiting("Waiting for Bluetooth"), backoff)
+                }
+            }
+        }
+        if let e = error as? ELMError {
+            switch e {
+            case .notConnected: return (.waiting("Disconnected · reconnecting"), 1)
+            case .timeout: return (.waiting("Car not responding · retrying"), backoff)
+            default: return (.waiting("Adapter reset · retrying (\(e.description))"), backoff)
+            }
+        }
+        return (.waiting("Reconnecting (\(String(describing: error)))"), backoff)
+    }
+
+    /// Manual Reconnect: forget the remembered adapter and scan fresh.
+    func forgetAdapter() { transport.forgetRememberedAdapter() }
+
     func stop() async {
         let t = lock.withLock { () -> Task<Void, Never>? in let t = loop; loop = nil; return t }
         t?.cancel()
@@ -97,6 +132,19 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     }
 
     private func runOnce() async throws {
+        // Connect first: a pending connect can sit for hours and shouldn't leave empty log files.
+        try await transport.connect()
+        do {
+            try await runSession()
+        } catch {
+            // Car asleep / adapter wedged with the BLE link still up: drop it so the next connect()
+            // starts from a clean GATT subscription instead of reusing a half-dead one.
+            if !(error is CancellationError) { transport.disconnect() }
+            throw error
+        }
+    }
+
+    private func runSession() async throws {
         let log = SessionLog(directory: SessionLogs.directory,
                              header: "ID4Energy OBD session, catalog v\(catalog.version), \(catalog.vehicle)")
         defer { transport.onTraffic = nil; log.close() }
@@ -105,8 +153,6 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
             if kind == .stale || kind == .unsolicited { staleCounter.increment() }
             log.record(kind, text)
         }
-        log.record(.info, "connecting")
-        try await transport.connect()
         log.record(.info, "connected to \(transport.peripheralName)")
         emit(.initializing)
         let session = ELMSession(transport: transport, catalog: catalog)

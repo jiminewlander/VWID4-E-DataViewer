@@ -48,6 +48,8 @@ public enum ConnectionState: Equatable, Sendable {
     case connecting(name: String)
     case initializing
     case streaming(name: String)
+    /// Not connected, but retrying on its own (adapter out of range, car asleep). Not an error.
+    case waiting(String)
     case failed(String)
 
     public var label: String {
@@ -57,6 +59,7 @@ public enum ConnectionState: Equatable, Sendable {
         case .connecting(let n): "Connecting to \(n)"
         case .initializing: "Initializing adapter"
         case .streaming(let n): n
+        case .waiting(let why): why
         case .failed(let e): "Error: \(e)"
         }
     }
