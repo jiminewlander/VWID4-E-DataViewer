@@ -12,6 +12,16 @@ public enum TelemetryField: String, Codable, CaseIterable, Sendable {
     case speedKph
     case odometerKm
     case lowVoltageBattery   // 12 V, V
+    // Catalog v3 candidates (logged raw for now, not used by the energy model yet)
+    case cellVoltMaxV        // highest cell, V
+    case cellVoltMinV        // lowest cell, V
+    case batteryHeaterA      // HV battery PTC heater current, A (battery heater only, not cabin)
+    case hvAuxCurrentA       // HV auxiliary current, A (x pack V should match hvacPowerKW)
+    case cabinTempC          // interior temperature, degC
+    case compressorKW        // A/C compressor electrical power, kW
+    case ptcAirRaw           // cabin PTC air heater, raw byte 0 (scale unknown; full reply is in the session log)
+    case energyContentKWh    // HV energy content right now, kWh
+    case usableCapacityKWh   // BMS-reported max energy content, kWh (SoH = this / 77 nominal)
 }
 
 /// One merged snapshot. Fields are optional because each DID polls at its own rate.

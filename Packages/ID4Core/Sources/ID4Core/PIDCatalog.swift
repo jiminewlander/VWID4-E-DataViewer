@@ -73,6 +73,10 @@ public struct PIDDefinition: Codable, Hashable, Sendable, Identifiable {
     public var enabled: Bool
     public var source: String
     public var notes: String?
+    /// Expected reply frames (ELM/STN response-count suffix, e.g. "221E3B1"). The adapter returns as soon as
+    /// that many frames arrive instead of waiting out ATST. Set only where the reply length is known
+    /// from a car log: too low truncates a multi-frame reply. nil = wait for the timeout.
+    public var responses: Int? = nil
 }
 
 public struct PIDCatalog: Codable, Sendable {
