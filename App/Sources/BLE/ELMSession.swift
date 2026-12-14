@@ -7,6 +7,8 @@ actor ELMSession {
     private let transport: OBDLinkTransport
     private let catalog: PIDCatalog
     private var currentECU: String?
+    /// What the adapter holds right now; nil = unknown, so the next select resends everything.
+    private var adapterState: ELMAdapterState?
     private(set) var adapterID: String = ""
 
     init(transport: OBDLinkTransport, catalog: PIDCatalog) {
@@ -16,6 +18,7 @@ actor ELMSession {
 
     func initialize() async throws {
         currentECU = nil
+        adapterState = nil
         var ati = "", sti = ""
         for cmd in ELMCommands.initSequence {
             let reply: String
@@ -36,9 +39,10 @@ actor ELMSession {
     func select(ecuKey: String) async throws {
         guard ecuKey != currentECU else { return }
         guard let ecu = catalog.ecus[ecuKey] else { throw ELMError.unexpectedResponse("unknown ECU \(ecuKey)") }
-        let prev = currentECU.flatMap { catalog.ecus[$0] }
-        currentECU = nil   // invalidate until every command lands
-        for cmd in ELMCommands.select(ecu, previous: prev) {
+        let plan = ELMCommands.select(ecu, from: adapterState)
+        currentECU = nil      // invalidate until every command lands
+        adapterState = nil
+        for cmd in plan.commands {
             let reply = try await transport.send(cmd)
             if cmd.hasPrefix("AT"), reply.contains("?") { throw ELMError.adapterError("\(cmd) -> ?") }
             if cmd == "1003" {
@@ -49,14 +53,27 @@ actor ELMSession {
             }
         }
         currentECU = ecuKey
+        adapterState = plan.state
     }
 
     /// Returns the decoded value and the raw reply (for the session log).
     func read(_ pid: PIDDefinition) async throws -> (value: Double, raw: String) {
         try await select(ecuKey: pid.ecu)
-        let raw = try await transport.send(ELMCommands.readDID(pid.did))
-        let payload = try ELMResponseParser.readDIDPayload(raw: raw, did: pid.did)
-        guard let v = pid.decoder.decode(payload) else { throw ELMError.decodeFailed(payloadBytes: payload.count) }
-        return (v, raw)
+        do {
+            let raw = try await transport.send(ELMCommands.readDID(pid.did, responses: pid.responses))
+            let payload = try ELMResponseParser.readDIDPayload(raw: raw, did: pid.did)
+            guard let v = pid.decoder.decode(payload) else { throw ELMError.decodeFailed(payloadBytes: payload.count) }
+            return (v, raw)
+        } catch let e as ELMError {
+            switch e {
+            case .noData, .negativeResponse, .decodeFailed:
+                break   // ECU answered (or declined): adapter settings are still good
+            default:
+                // Timeout / adapter error (e.g. LV RESET): don't trust cached headers any more.
+                currentECU = nil
+                adapterState = nil
+            }
+            throw e
+        }
     }
 }

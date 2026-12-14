@@ -56,6 +56,39 @@ final class CommandTests: XCTestCase {
         XCTAssertFalse(ELMCommands.select(bms, previous: bms).contains { $0.hasPrefix("ATSP") })
     }
 
+    let gw = ECUAddress(name: "GW", proto: .can29bit500, txHeader: "17FC0076", rxAddress: "17FE0076")
+    let clim = ECUAddress(name: "Clima", proto: .can11bit500, txHeader: "746", rxAddress: "7B0")
+
+    func testCachedSelectSendsOnlyChangedCommands() {
+        let first = ELMCommands.select(bms, from: nil)
+        XCTAssertEqual(first.commands,
+                       ["ATSP7", "ATCP17", "ATSHFC007B", "ATCRA17FE007B", "ATFCSH17FC007B", "ATFCSD300000", "ATFCSM1"])
+        // BMS -> gateway: same protocol, priority and FC data, so only header, filter and FC header change.
+        let toGW = ELMCommands.select(gw, from: first.state)
+        XCTAssertEqual(toGW.commands, ["ATSHFC0076", "ATCRA17FE0076", "ATFCSH17FC0076"])
+        // Re-selecting the same ECU costs nothing.
+        XCTAssertEqual(ELMCommands.select(gw, from: toGW.state).commands, [])
+    }
+
+    func testProtocolSwitchResendsEverything() {
+        let s29 = ELMCommands.select(bms, from: nil).state
+        let to11 = ELMCommands.select(clim, from: s29)
+        XCTAssertEqual(to11.commands, ["ATSP6", "ATSH746", "ATCRA7B0", "ATFCSH746", "ATFCSD300000", "ATFCSM1"])
+        XCTAssertEqual(ELMCommands.select(bms, from: to11.state).commands.first, "ATSP7")
+        XCTAssertTrue(ELMCommands.select(bms, from: to11.state).commands.contains("ATCP17"))
+    }
+
+    func testReadDIDResponseCount() {
+        XCTAssertEqual(ELMCommands.readDID("1e3b"), "221E3B")
+        XCTAssertEqual(ELMCommands.readDID("1E3B", responses: 1), "221E3B1")
+        XCTAssertEqual(ELMCommands.readDID("1E3D", responses: 2), "221E3D2")
+        XCTAssertEqual(ELMCommands.readDID("1E3B", responses: 0), "221E3B")
+    }
+
+    func testResponseCountEchoStillMatches() {
+        XCTAssertTrue(ELMEcho.matches("221E3B1\r621E3B05BE\r", command: "221E3B1"))
+    }
+
     func test11BitWithSession() {
         let c = ELMCommands.select(pd, previous: bms)
         XCTAssertEqual(c.first, "ATSP6")
@@ -225,6 +258,31 @@ final class CatalogV2Tests: XCTestCase {
 
     func testSpeedComesFromBMS() throws {
         XCTAssertEqual(try pid(.speedKph).ecu, "bms")
+    }
+
+    func testV3CellVoltage() throws {
+        // 0x3D70 = 15728 -> 3.84 V
+        XCTAssertEqual(try pid(.cellVoltMaxV).decoder.decode([0x3D, 0x70])!, 3.84, accuracy: 0.001)
+        XCTAssertEqual(try pid(.cellVoltMinV).did, "1E34")
+    }
+
+    func testV3CompressorWatts() throws {
+        // jolt's "on" sample: b5b6 = 2618 W
+        let p = [0x51, 0x24, 0xC0, 0x24, 0xC0, 0x0A, 0x3A, 0x0E].map(UInt8.init)
+        XCTAssertEqual(try pid(.compressorKW).decoder.decode(p)!, 2.618, accuracy: 1e-9)
+    }
+
+    func testV3CapacityAndCabin() throws {
+        // 72.8 kWh * 1310.77 * 1000 = 95,424,056 = 0x05B0_0E38
+        XCTAssertEqual(try pid(.usableCapacityKWh).decoder.decode([0x05, 0xB0, 0x0E, 0x38])!, 72.8, accuracy: 0.001)
+        XCTAssertEqual(try pid(.cabinTempC).decoder.decode([0x01, 0x40])!, 24, accuracy: 1e-9)  // 320/5 - 40
+    }
+
+    func testResponseCountsOnlyWhereReplyLengthIsKnown() throws {
+        let c = try PIDCatalog.bundledMEB()
+        XCTAssertEqual(c.pids.first { $0.did == "1E3D" }?.responses, 2)   // 8-byte payload = 2 CAN frames
+        XCTAssertNil(c.pids.first { $0.did == "0800" }?.responses)        // multi-frame, length unknown
+        XCTAssertEqual(Set(c.pids.map(\.id)).count, c.pids.count, "duplicate ecu-did ids")
     }
 
     func testOutsideTempEnabledOn11BitClimate() throws {

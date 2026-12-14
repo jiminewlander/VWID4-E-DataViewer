@@ -41,7 +41,52 @@ public enum ELMCommands {
         return cmds
     }
 
-    public static func readDID(_ did: String) -> String { "22" + did.uppercased() }
+    /// Header-select commands that differ from what the adapter already has. Dec 12 log: 37% of adapter time
+    /// went to re-sending ATCP/ATFCSD/ATFCSM on every BMS<->gateway switch. A protocol switch (or unknown
+    /// state) resends everything, since ATSP may reset header/FC settings.
+    public static func select(_ ecu: ECUAddress, from state: ELMAdapterState?) -> (commands: [String], state: ELMAdapterState) {
+        let tx = ecu.txHeader.uppercased()
+        let target: ELMAdapterState
+        switch ecu.proto {
+        case .can29bit500:
+            precondition(tx.count == 8, "29-bit header must be 8 hex digits")
+            target = ELMAdapterState(proto: ecu.proto, priority: String(tx.prefix(2)), header: String(tx.suffix(6)),
+                                     rxFilter: ecu.rxAddress.uppercased(), fcHeader: tx, fcConfigured: true)
+        case .can11bit500:
+            target = ELMAdapterState(proto: ecu.proto, priority: nil, header: tx,
+                                     rxFilter: ecu.rxAddress.uppercased(), fcHeader: tx, fcConfigured: true)
+        }
+        let full = state == nil || state?.proto != ecu.proto
+        var cmds: [String] = []
+        if full { cmds.append("ATSP\(ecu.proto.rawValue)") }
+        if let cp = target.priority, full || state?.priority != cp { cmds.append("ATCP\(cp)") }
+        if full || state?.header != target.header { cmds.append("ATSH\(target.header)") }
+        if full || state?.rxFilter != target.rxFilter { cmds.append("ATCRA\(target.rxFilter)") }
+        if full || state?.fcHeader != target.fcHeader { cmds.append("ATFCSH\(target.fcHeader)") }
+        if full || state?.fcConfigured != true {
+            cmds.append("ATFCSD300000")
+            cmds.append("ATFCSM1")
+        }
+        if ecu.needsExtendedSession { cmds.append("1003") }
+        return (cmds, target)
+    }
+
+    /// `responses` appends the ELM response-count digit ("221E3B1") so the adapter doesn't wait out ATST.
+    public static func readDID(_ did: String, responses: Int? = nil) -> String {
+        var cmd = "22" + did.uppercased()
+        if let n = responses, (1...9).contains(n) { cmd += String(n) }
+        return cmd
+    }
+}
+
+/// Header/filter/flow-control settings the adapter currently holds.
+public struct ELMAdapterState: Equatable, Sendable {
+    public var proto: ECUAddress.CANProtocol
+    public var priority: String?   // ATCP, 29-bit only
+    public var header: String      // ATSH
+    public var rxFilter: String    // ATCRA
+    public var fcHeader: String    // ATFCSH
+    public var fcConfigured: Bool  // ATFCSD300000 + ATFCSM1 sent
 }
 
 /// Echo-based request/reply pairing. Pure so it can be tested without BLE.

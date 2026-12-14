@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "vehicle": "VW MEB (ID.4 2021-2023). ALL ENTRIES UNVERIFIED: community-sourced, validate against the car before trusting.",
   "ecus": {
     "bms": {
@@ -29,73 +29,142 @@
       "txHeader": "746",
       "rxAddress": "7B0",
       "needsExtendedSession": false
+    },
+    "akku": {
+      "name": "HV battery energy (AKKU11 / J840 11-bit)",
+      "proto": "6",
+      "txHeader": "710",
+      "rxAddress": "77A",
+      "needsExtendedSession": false
     }
   },
   "pids": [
     {
-      "field": "packVoltage", "ecu": "bms", "did": "1E3B",
+      "field": "packVoltage", "ecu": "bms", "did": "1E3B", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.25, "offset": 0 },
       "pollHz": 4, "verified": false, "enabled": true,
       "source": "evDash CarVWID3, WiCAN ev_meb, MEB UDS list v164",
       "notes": "(A*256+B)/4. First car test read 380 V at 78% (plausible)."
     },
     {
-      "field": "packCurrent", "ecu": "bms", "did": "1E3D",
+      "field": "packCurrent", "ecu": "bms", "did": "1E3D", "responses": 2,
       "decoder": { "byteOffset": 0, "length": 4, "signed": false, "scale": -0.01, "offset": 1500 },
       "pollHz": 4, "verified": false, "enabled": true,
       "source": "evDash, WiCAN, MEB UDS list",
       "notes": "(150000 - raw) / 100 so positive = discharge (app convention). Raw-150000 is negative while driving; v1 had the sign flipped (parked car showed -8 A 'regen')."
     },
     {
-      "field": "socPercent", "ecu": "bms", "did": "028C",
+      "field": "socPercent", "ecu": "bms", "did": "028C", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.4425, "offset": -6.1947 },
       "pollHz": 1, "verified": false, "enabled": true,
       "source": "evDash (HMI formula), MEB UDS list",
       "notes": "Dash (HMI) SoC = raw*0.4425 - 6.19. Raw BMS SoC is raw/2.5 (v1 used that; read 78%). Compare with the dash."
     },
     {
-      "field": "packTempMaxC", "ecu": "bms", "did": "1E0E",
+      "field": "packTempMaxC", "ecu": "bms", "did": "1E0E", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.015625, "offset": 0 },
       "pollHz": 0.2, "verified": false, "enabled": true,
       "source": "evDash", "notes": "(A*256+B)/64 degC, no offset. v1 subtracted 40 (read -20 F). Byte 3 is the sensor number."
     },
     {
-      "field": "packTempMinC", "ecu": "bms", "did": "1E0F",
+      "field": "packTempMinC", "ecu": "bms", "did": "1E0F", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.015625, "offset": 0 },
       "pollHz": 0.2, "verified": false, "enabled": true,
       "source": "evDash", "notes": "(A*256+B)/64 degC, no offset."
     },
     {
-      "field": "speedKph", "ecu": "bms", "did": "F40D",
+      "field": "speedKph", "ecu": "bms", "did": "F40D", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 1, "offset": 0 },
       "pollHz": 2, "verified": false, "enabled": true,
       "source": "evDash, MEB UDS list", "notes": "Answered by the BMS, not the gateway (v1 asked the gateway). km/h."
     },
     {
-      "field": "hvacPowerKW", "ecu": "gateway", "did": "0364",
+      "field": "hvacPowerKW", "ecu": "gateway", "did": "0364", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.1, "offset": 0 },
       "pollHz": 0.5, "verified": false, "enabled": true,
       "source": "MEB UDS list ('HV auxiliary consumer power')",
       "notes": "(A*256+B)/10 kW. All HV auxiliaries (climate compressor, PTC heaters, DC-DC), so it reads a bit above pure HVAC."
     },
     {
-      "field": "odometerKm", "ecu": "gateway", "did": "295A",
+      "field": "odometerKm", "ecu": "gateway", "did": "295A", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 3, "signed": false, "scale": 1, "offset": 0 },
       "pollHz": 0.05, "verified": false, "enabled": true,
       "source": "evDash, WiCAN, MEB UDS list", "notes": "km."
     },
     {
-      "field": "lowVoltageBattery", "ecu": "dcdc", "did": "465D",
+      "field": "lowVoltageBattery", "ecu": "dcdc", "did": "465D", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.001953125, "offset": 0 },
       "pollHz": 0.1, "verified": false, "enabled": true,
       "source": "MEB UDS list (DC-DC output voltage)",
       "notes": "(A*256+B)/512 V. DC-DC 12 V-side output, about the 12 V bus voltage while the car is awake. v1 used F442 on the gateway (unsupported)."
     },
     {
-      "field": "outsideTempC", "ecu": "climate", "did": "2609",
+      "field": "outsideTempC", "ecu": "climate", "did": "2609", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.5, "offset": -50 },
       "pollHz": 0.1, "verified": false, "enabled": true,
       "source": "evDash, WiCAN, MEB UDS list", "notes": "A/2 - 50 degC. 11-bit CAN 746/7B0, so polling it costs a protocol switch."
+    },
+    {
+      "field": "cellVoltMaxV", "ecu": "bms", "did": "1E33",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.000244140625, "offset": 0 },
+      "pollHz": 0.2, "verified": false, "enabled": true,
+      "source": "evDash CarVWID3, jolt obd-meb.md",
+      "notes": "(A*256+B)/4096 V, highest cell. Expect ~3.6-4.1 V. Trailing bytes may be the cell number (see raw log)."
+    },
+    {
+      "field": "cellVoltMinV", "ecu": "bms", "did": "1E34",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.000244140625, "offset": 0 },
+      "pollHz": 0.2, "verified": false, "enabled": true,
+      "source": "evDash CarVWID3, jolt obd-meb.md",
+      "notes": "(A*256+B)/4096 V, lowest cell. Spread = max - min; >30 mV at rest is worth a look."
+    },
+    {
+      "field": "batteryHeaterA", "ecu": "bms", "did": "1620",
+      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.25, "offset": 0 },
+      "pollHz": 0.2, "verified": false, "enabled": true,
+      "source": "evDash, jolt obd-meb.md",
+      "notes": "A/4 A. HV battery PTC heater only (0 on warm drives), not the cabin heater."
+    },
+    {
+      "field": "hvAuxCurrentA", "ecu": "gateway", "did": "0360",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.01, "offset": 0 },
+      "pollHz": 0.5, "verified": false, "enabled": true,
+      "source": "OBDb via jolt obd-meb.md",
+      "notes": "(A*256+B)/100 A. x pack V should track 0364 (HV aux kW). Polled with 0364 so it batches."
+    },
+    {
+      "field": "cabinTempC", "ecu": "climate", "did": "2613",
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.2, "offset": -40 },
+      "pollHz": 0.1, "verified": false, "enabled": true,
+      "source": "evDash, WiCAN, jolt", "notes": "(A*256+B)/5 - 40 degC."
+    },
+    {
+      "field": "compressorKW", "ecu": "climate", "did": "0800",
+      "decoder": { "byteOffset": 5, "length": 2, "signed": false, "scale": 0.001, "offset": 0 },
+      "pollHz": 0.1, "verified": false, "enabled": true,
+      "source": "jolt obd-meb.md (differential test on an ID.Buzz)",
+      "notes": "Multi-frame. Bytes 5-6 = compressor power in W (0 / 935 / 2618 W seen). Byte 0 bit 0 = on, bytes 1-4 = speed setpoint/actual."
+    },
+    {
+      "field": "ptcAirRaw", "ecu": "climate", "did": "0801",
+      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 1, "offset": 0 },
+      "pollHz": 0.1, "verified": false, "enabled": true,
+      "source": "evDash ('PTC air heater inside, A'), jolt (raw only)",
+      "notes": "Scale unknown: logged raw. Compare full reply in the session log against 0364 with heat on vs off."
+    },
+    {
+      "field": "energyContentKWh", "ecu": "akku", "did": "2AB8",
+      "decoder": { "byteOffset": 2, "length": 2, "signed": false, "scale": 0.025, "offset": 0 },
+      "pollHz": 0.033, "verified": false, "enabled": true,
+      "source": "OBDb (ID.4) via jolt obd-meb.md",
+      "notes": "(C*256+D)/40 kWh. jolt saw ~0.68 kWh per % SoC. Costs an 11-bit protocol switch, so polled every 30 s."
+    },
+    {
+      "field": "usableCapacityKWh", "ecu": "akku", "did": "2AB2",
+      "decoder": { "byteOffset": 0, "length": 4, "signed": false, "scale": 7.62910350404724e-07, "offset": 0 },
+      "pollHz": 0.0033, "verified": false, "enabled": true,
+      "source": "evDash, codingABI via jolt; WiCAN uses 2 bytes x50 (same value, coarser)",
+      "notes": "raw/1310.77/1000 kWh = BMS max energy content. SoH ~ this / 77 kWh (ID.4 Pro net). Every 5 min."
     }
   ]
 }
