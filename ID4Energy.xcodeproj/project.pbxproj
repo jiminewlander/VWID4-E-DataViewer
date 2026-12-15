@@ -57,6 +57,7 @@
 
 /* Begin PBXFileReference section */
 		1D827597E9903EA8007B77D6 /* ChargeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChargeView.swift; sourceTree = "<group>"; };
+		32D12E6EAFEE96D1B7CC7FF0 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		32FD236DD9376FDCA15CC308 /* OBDVehicleDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OBDVehicleDataSource.swift; sourceTree = "<group>"; };
 		3B970406F1965360C6AB00E9 /* TripEnergyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripEnergyView.swift; sourceTree = "<group>"; };
 		406B95A3C1EACB80C16C5187 /* ID4Widgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ID4Widgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -191,6 +192,7 @@
 			isa = PBXGroup;
 			children = (
 				135C58D7577713B8E006971D /* App */,
+				E0F6AD6860A0A69E531D930F /* Config */,
 				550DEF2B81F2ADE988BE361E /* Packages */,
 				383A74B4A308CD6B1E9BE399 /* Shared */,
 				D67BD7D7523FF34F5F706809 /* Widgets */,
@@ -212,6 +214,14 @@
 				32FD236DD9376FDCA15CC308 /* OBDVehicleDataSource.swift */,
 			);
 			path = Data;
+			sourceTree = "<group>";
+		};
+		E0F6AD6860A0A69E531D930F /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				32D12E6EAFEE96D1B7CC7FF0 /* Signing.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -266,9 +276,11 @@
 				TargetAttributes = {
 					C9546DC9EC27A3FC95AD22C1 = {
 						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
 					};
 					D996D54C231557DA0B0B06D1 = {
 						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
 					};
 				};
 			};
@@ -343,6 +355,7 @@
 /* Begin XCBuildConfiguration section */
 		0456F1CB02F17D6BDC00291D /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 32D12E6EAFEE96D1B7CC7FF0 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -376,7 +389,6 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -407,6 +419,7 @@
 		};
 		3369CB74A4F14DDA91E65793 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 32D12E6EAFEE96D1B7CC7FF0 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -440,7 +453,6 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
