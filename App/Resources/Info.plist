@@ -25,12 +25,13 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connects to your OBDLink CX to read live battery and energy data from the car.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Looks up local temperature, wind and air pressure for trip energy estimates. City-level accuracy only.</string>
+	<string>Looks up local weather for trip estimates, and logs position and altitude during drives so climbs can be measured. Stays on this iPhone.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
+		<string>location</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>

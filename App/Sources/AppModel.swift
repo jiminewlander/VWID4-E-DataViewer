@@ -29,6 +29,15 @@ final class AppModel {
     let weatherService = WeatherService(cacheFile: FileManager.default
         .urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("weather-cache.json"))
     private let location = LocationFix()
+    /// Drive-time GPS (altitude for climbs), only while the car is awake and streaming.
+    private let gps = DriveGPS()
+    private(set) var lastFix: GPSFix?
+
+    // MARK: 12 V health (465D from the DC-DC vs the CX's own ATRV)
+    private var dcdcVoltWatch = OverVoltageWatch()
+    private var adapterVoltWatch = OverVoltageWatch()
+    /// Shareable one-row-per-drive CSV, rewritten on refreshDrives().
+    private(set) var driveHistoryURL: URL?
 
     // MARK: Live state
     private(set) var connection: ConnectionState = .idle
@@ -65,6 +74,21 @@ final class AppModel {
         loggingEnabled = d.bool(forKey: "loggingEnabled")
         liveActivityAutoStart = d.bool(forKey: "liveActivityAutoStart")
         catalog = (try? PIDCatalog.bundledMEB()) ?? PIDCatalog(version: 0, vehicle: "missing", ecus: [:], pids: [])
+        gps.onFix = { [weak self] f in self?.gpsFix(f) }
+    }
+
+    private func gpsFix(_ f: GPSFix) {
+        lastFix = f
+        (source as? OBDVehicleDataSource)?.recordGPS(f)
+    }
+
+    /// Set when either 12 V reading has been above 15.5 V for 2 min. Text names the source(s) and peak.
+    var voltageAlert: String? {
+        var parts: [String] = []
+        if dcdcVoltWatch.alerting, let p = dcdcVoltWatch.peak { parts.append(String(format: "DC-DC %.2f V", p)) }
+        if adapterVoltWatch.alerting, let p = adapterVoltWatch.peak { parts.append(String(format: "CX %.2f V", p)) }
+        guard !parts.isEmpty else { return nil }
+        return "12 V above \(Fmt.num(OverVoltageWatch.threshold, 1)) V for 2+ min (" + parts.joined(separator: ", ") + ")"
     }
 
     var latest: TelemetrySample { energy.latest }
@@ -119,6 +143,7 @@ final class AppModel {
         consumers = []
         await source?.stop()
         source = nil
+        gps.stop()
         saveBook(force: true)
         await logger.endDrive()
         await liveActivity.end()
@@ -187,7 +212,14 @@ final class AppModel {
                             driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
                             socPercent: latest[.socPercent], at: latest.timestamp)
         liveActivity.update(liveActivityState())
-        if loggingEnabled { await logger.log(energy.latest) }
+        if let v = s[.lowVoltageBattery] { dcdcVoltWatch.update(v, at: s.timestamp) }
+        if let v = s[.adapterVoltage] { adapterVoltWatch.update(v, at: s.timestamp) }
+        if loggingEnabled {
+            var row = energy.latest
+            if let f = lastFix, abs(f.timestamp.timeIntervalSince(row.timestamp)) < 10 { row = row.merging(f.sample) }
+            row.timestamp = energy.latest.timestamp
+            await logger.log(row)
+        }
     }
 
     private func connectionChanged(_ st: ConnectionState) {
@@ -195,6 +227,7 @@ final class AppModel {
         connection = st
         if wasStreaming && !isStreaming { saveBook(force: true) }
         if isStreaming && !wasStreaming { liveActivity.resetDismissal() }
+        if isStreaming && !useMock { gps.start() } else { gps.stop() }
         liveActivity.update(liveActivityState(), force: true)
         autoStartLiveActivityIfNeeded()
     }
@@ -210,6 +243,8 @@ final class AppModel {
         isForeground = active
         if !active { saveBook(force: true) }
         if active {
+            (source as? OBDVehicleDataSource)?.nudge()   // car asleep? re-check the 12 V now
+            if isStreaming && !useMock { gps.start() }   // may not have been allowed to start in the background
             autoStartLiveActivityIfNeeded()
             Task { await refreshWeather() }   // cheap: the service only hits the network every 30 min per cell
         }
@@ -297,6 +332,22 @@ final class AppModel {
     func refreshDrives() async {
         drives = await logger.drives()
         sessionLogs = SessionLog.list(in: SessionLogs.directory)
+        driveHistoryURL = writeDriveHistory()
+    }
+
+    /// All drives in the book as CSV in the temp folder, named by date so the shared file is self-describing.
+    private func writeDriveHistory() -> URL? {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("id4-drive-history-\(f.string(from: Date()))\(useMock ? "-mock" : "").csv")
+        do {
+            try Data(DriveHistoryCSV.document(book).utf8).write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     /// Live cabin climate draw from the car (0364 minus battery heater and base load, smoothed ~5 min).
@@ -503,5 +554,75 @@ struct TripPlan: Equatable, Sendable {
         guard let last = lastDriveDistanceMi else { return }
         // Counter went backwards = drive was reset on reconnect; just rebase.
         if d > last { drivenMi += d - last }
+    }
+}
+
+// MARK: - Drive GPS
+
+
+/// Continuous GPS while the car is awake and streaming, so the session log records altitude and climbs
+/// are measured instead of looked up. Stopped whenever the car is off to save the phone's battery.
+///
+/// Background: needs UIBackgroundModes `location`. With When-In-Use permission iOS only lets updates
+/// *start* in the foreground (they then continue in the background with the blue status pill), so if the
+/// CX reconnects while the phone is locked, GPS starts the next time the app is opened.
+@MainActor
+final class DriveGPS: NSObject, CLLocationManagerDelegate {
+    var onFix: ((GPSFix) -> Void)?
+    private(set) var running = false
+    private let manager = CLLocationManager()
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.distanceFilter = kCLDistanceFilterNone
+        manager.activityType = .automotiveNavigation
+        manager.pausesLocationUpdatesAutomatically = false
+    }
+
+    func start() {
+        guard !running else { return }
+        switch manager.authorizationStatus {
+        case .denied, .restricted: return
+        case .notDetermined: manager.requestWhenInUseAuthorization()
+        default: break
+        }
+        manager.allowsBackgroundLocationUpdates = true
+        manager.showsBackgroundLocationIndicator = true
+        manager.startUpdatingLocation()
+        running = true
+    }
+
+    func stop() {
+        guard running else { return }
+        manager.stopUpdatingLocation()
+        manager.allowsBackgroundLocationUpdates = false
+        running = false
+    }
+
+    nonisolated private static func fix(_ l: CLLocation) -> GPSFix {
+        GPSFix(timestamp: l.timestamp, latitude: l.coordinate.latitude, longitude: l.coordinate.longitude,
+               altitudeM: l.verticalAccuracy >= 0 ? l.altitude : nil,
+               horizontalAccuracyM: l.horizontalAccuracy,
+               verticalAccuracyM: l.verticalAccuracy >= 0 ? l.verticalAccuracy : nil,
+               speedKph: l.speed >= 0 ? l.speed * 3.6 : nil,
+               courseDeg: l.course >= 0 ? l.course : nil)
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let fixes = locations.filter { $0.horizontalAccuracy >= 0 }.map(Self.fix)
+        Task { @MainActor in fixes.forEach { self.onFix?($0) } }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor in
+            // Permission granted after start() asked: begin now if we're meant to be running.
+            if self.running, [.authorizedWhenInUse, .authorizedAlways].contains(self.manager.authorizationStatus) {
+                self.manager.startUpdatingLocation()
+            }
+        }
     }
 }

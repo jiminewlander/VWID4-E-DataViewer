@@ -18,6 +18,11 @@ struct LiveView: View {
                     ConnectionHint(state: model.connection)
                 }
 
+                if let alert = model.voltageAlert {
+                    Label(alert, systemImage: "bolt.trianglebadge.exclamationmark")
+                        .font(DS.Typo.caption).foregroundStyle(Palette.warn)
+                }
+
                 // Hero: the one big number.
                 VStack(alignment: .leading, spacing: DS.Space.s) {
                     Text((kw ?? 0) < 0 ? "Regen" : "Power").dsLabel()

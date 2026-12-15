@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "vehicle": "VW MEB (ID.4 2021-2023). ALL ENTRIES UNVERIFIED: community-sourced, validate against the car before trusting.",
   "ecus": {
     "bms": {
@@ -101,66 +101,66 @@
     {
       "field": "outsideTempC", "ecu": "climate", "did": "2609", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.5, "offset": -50 },
-      "pollHz": 0.1, "verified": false, "enabled": true,
+      "pollHz": 0.0333, "verified": false, "enabled": true,
       "source": "evDash, WiCAN, MEB UDS list", "notes": "A/2 - 50 degC. 11-bit CAN 746/7B0, so polling it costs a protocol switch."
     },
     {
-      "field": "cellVoltMaxV", "ecu": "bms", "did": "1E33",
+      "field": "cellVoltMaxV", "ecu": "bms", "did": "1E33", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.000244140625, "offset": 0 },
       "pollHz": 0.2, "verified": false, "enabled": true,
       "source": "evDash CarVWID3, jolt obd-meb.md",
       "notes": "(A*256+B)/4096 V, highest cell. Expect ~3.6-4.1 V. Trailing bytes may be the cell number (see raw log)."
     },
     {
-      "field": "cellVoltMinV", "ecu": "bms", "did": "1E34",
+      "field": "cellVoltMinV", "ecu": "bms", "did": "1E34", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.000244140625, "offset": 0 },
       "pollHz": 0.2, "verified": false, "enabled": true,
       "source": "evDash CarVWID3, jolt obd-meb.md",
       "notes": "(A*256+B)/4096 V, lowest cell. Spread = max - min; >30 mV at rest is worth a look."
     },
     {
-      "field": "batteryHeaterA", "ecu": "bms", "did": "1620",
+      "field": "batteryHeaterA", "ecu": "bms", "did": "1620", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.25, "offset": 0 },
       "pollHz": 0.2, "verified": false, "enabled": true,
       "source": "evDash, jolt obd-meb.md",
       "notes": "A/4 A, HV side: x pack V = heater kW. 2026-12-15 (pack 0-3C): 3.5 A for 11 min, 0364 dropped ~1.5 kW when it switched off; fit coefficient 0.336 kW/A (~pack V). Battery heater only, not the cabin heater."
     },
     {
-      "field": "hvAuxCurrentA", "ecu": "gateway", "did": "0360",
+      "field": "hvAuxCurrentA", "ecu": "gateway", "did": "0360", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.01, "offset": 0 },
       "pollHz": 0.5, "verified": false, "enabled": true,
       "source": "OBDb via jolt obd-meb.md",
       "notes": "(A*256+B)/100 A. x pack V should track 0364 (HV aux kW). Polled with 0364 so it batches."
     },
     {
-      "field": "cabinTempC", "ecu": "climate", "did": "2613",
+      "field": "cabinTempC", "ecu": "climate", "did": "2613", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.2, "offset": -40 },
-      "pollHz": 0.1, "verified": false, "enabled": true,
+      "pollHz": 0.0333, "verified": false, "enabled": true,
       "source": "evDash, WiCAN, jolt", "notes": "(A*256+B)/5 - 40 degC."
     },
     {
-      "field": "compressorKW", "ecu": "climate", "did": "0800",
+      "field": "compressorKW", "ecu": "climate", "did": "0800", "responses": 3,
       "decoder": { "byteOffset": 5, "length": 2, "signed": false, "scale": 0.001, "offset": 0 },
-      "pollHz": 0.1, "verified": false, "enabled": true,
+      "pollHz": 0.0333, "verified": false, "enabled": true,
       "source": "jolt obd-meb.md (differential test on an ID.Buzz)",
       "notes": "Multi-frame. Bytes 5-6 = compressor power in W (0 / 935 / 2618 W seen). Byte 0 bit 0 = on, bytes 1-4 = speed setpoint/actual."
     },
     {
-      "field": "ptcHeaterKW", "ecu": "climate", "did": "0801",
+      "field": "ptcHeaterKW", "ecu": "climate", "did": "0801", "responses": 2,
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.1, "offset": 0 },
-      "pollHz": 0.1, "verified": false, "enabled": true,
+      "pollHz": 0.0333, "verified": false, "enabled": true,
       "source": "evDash ('PTC air heater inside, A'), jolt (raw only)",
       "notes": "A/10 kW (raw = 100 W units). Fit 2026-12-15 heater-on drive: 0364 = 0.098*raw + 0.336*1620A + 0.18, R^2 0.99; raw 58 = 5.8 kW peak, ~17-20 steady at -3C. 0 with heater off. Only 1 drive: treat as provisional."
     },
     {
-      "field": "energyContentKWh", "ecu": "akku", "did": "2AB8",
+      "field": "energyContentKWh", "ecu": "akku", "did": "2AB8", "responses": 2,
       "decoder": { "byteOffset": 2, "length": 2, "signed": false, "scale": 0.025, "offset": 0 },
-      "pollHz": 0.033, "verified": false, "enabled": true,
+      "pollHz": 0.0333, "verified": false, "enabled": true,
       "source": "OBDb (ID.4) via jolt obd-meb.md",
       "notes": "(C*256+D)/40 kWh. jolt saw ~0.68 kWh per % SoC. Costs an 11-bit protocol switch, so polled every 30 s."
     },
     {
-      "field": "usableCapacityKWh", "ecu": "akku", "did": "2AB2",
+      "field": "usableCapacityKWh", "ecu": "akku", "did": "2AB2", "responses": 1,
       "decoder": { "byteOffset": 0, "length": 4, "signed": false, "scale": 7.62910350404724e-07, "offset": 0 },
       "pollHz": 0.0033, "verified": false, "enabled": true,
       "source": "evDash, codingABI via jolt; WiCAN uses 2 bytes x50 (same value, coarser)",

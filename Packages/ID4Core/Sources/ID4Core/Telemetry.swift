@@ -23,6 +23,13 @@ public enum TelemetryField: String, Codable, CaseIterable, Sendable {
     case ptcHeaterKW         // cabin PTC air heater, kW (0801 raw / 10, fit vs 0364 on 2026-12-15)
     case energyContentKWh    // HV energy content right now, kWh
     case usableCapacityKWh   // BMS-reported max energy content, kWh (SoH = this / 77 nominal)
+    // Not from the car. adapterVoltage = CX's own ATRV (12 V at the OBD pin), cross-check for 465D
+    case adapterVoltage
+    // Phone GPS, merged into drive CSV rows only (not fed to the energy model)
+    case latitude
+    case longitude
+    case gpsAltitudeM
+    case gpsSpeedKph
 }
 
 /// One merged snapshot. Fields are optional because each DID polls at its own rate.

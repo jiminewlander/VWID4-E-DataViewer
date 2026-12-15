@@ -24,6 +24,11 @@ struct PollStats: Sendable, Equatable {
     var pidStatus: [String: PIDStatus] = [:]
     var adapterID: String = ""
     var staleReplies = 0
+    /// CX's own ATRV reading (12 V at the OBD pin), refreshed every ~30 s awake or asleep.
+    var adapterVoltage: Double?
+    var adapterVoltageAt: Date?
+    /// Bus went quiet (car off): no UDS requests until the 12 V says the DC-DC is back.
+    var carAsleep = false
 }
 
 enum SessionLogs {
@@ -52,6 +57,8 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     private var sampleCont: AsyncStream<TelemetrySample>.Continuation?
     private var stateCont: AsyncStream<ConnectionState>.Continuation?
     private var loop: Task<Void, Never>?
+    private var currentLog: SessionLog?
+    private var nudged = false
 
     init(catalog: PIDCatalog) {
         self.catalog = catalog
@@ -121,6 +128,15 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
         return (.waiting("Reconnecting (\(String(describing: error)))"), backoff)
     }
 
+    /// Phone GPS fix into the current session log (no-op between sessions).
+    func recordGPS(_ fix: GPSFix) {
+        lock.withLock { currentLog }?.record(.gps, fix.logLine)
+    }
+
+    /// App came to the foreground: if polling is paused for a sleeping car, re-check the 12 V now
+    /// instead of waiting out the probe interval.
+    func nudge() { lock.withLock { nudged = true } }
+
     /// Manual Reconnect: forget the remembered adapter and scan fresh.
     func forgetAdapter() { transport.forgetRememberedAdapter() }
 
@@ -147,7 +163,8 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     private func runSession() async throws {
         let log = SessionLog(directory: SessionLogs.directory,
                              header: "ID4Energy OBD session, catalog v\(catalog.version), \(catalog.vehicle)")
-        defer { transport.onTraffic = nil; log.close() }
+        lock.withLock { currentLog = log }
+        defer { transport.onTraffic = nil; lock.withLock { currentLog = nil }; log.close() }
         let staleCounter = Counter()
         transport.onTraffic = { kind, text in
             if kind == .stale || kind == .unsolicited { staleCounter.increment() }
@@ -159,18 +176,92 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
         try await session.initialize()
         let adapter = await session.adapterID
         log.record(.info, "adapter: \(adapter)")
-        emit(.streaming(name: transport.peripheralName))
 
-        var scheduler = PollScheduler(pids: catalog.enabledPIDs)
+        var scheduler = PollScheduler(pids: catalog.enabledPIDs, blocks: PollScheduler.protocolBlocks(catalog))
         var stats = PollStats(adapterID: adapter)
-        onStats?(stats)
         var windowStart = Date(), windowCount = 0, latencySum = 0.0
-        var consecutiveTimeouts = 0
+        var busWatch = BusSleepWatch()
+        /// non-nil = car asleep, polling paused
+        var wake: WakeWatch?
+        var asleepSince = Date()
+        let peripheralName = transport.peripheralName
+
+        /// ATRV: adapter-only, no CAN traffic. A timeout here means the adapter itself is gone: throw.
+        func probeVoltage() async throws -> Double? {
+            let v = try await session.batteryVoltage()
+            stats.adapterVoltage = v
+            stats.adapterVoltageAt = Date()
+            if let v { log.record(.ok, "atrv adapterVoltage=\(v)") }
+            return v
+        }
+
+        func sleepLabel(_ v: Double?) -> String {
+            "Car off · polling paused" + (v.map { String(format: " · 12 V %.1f V", $0) } ?? "")
+        }
+
+        func enterSleep(_ v: Double?, reason: String) {
+            wake = WakeWatch(startingAt: v)
+            asleepSince = Date()
+            busWatch.reset()
+            stats.carAsleep = true
+            log.record(.info, "car asleep (\(reason)); polling paused, ATRV only")
+            emit(.waiting(sleepLabel(v)))
+            onStats?(stats)
+            log.flush()
+        }
+
+        func resume(_ why: String) {
+            wake = nil
+            busWatch.reset()
+            stats.carAsleep = false
+            scheduler = PollScheduler(pids: catalog.enabledPIDs, blocks: PollScheduler.protocolBlocks(catalog))
+            log.record(.info, "car awake (\(why)); polling resumed")
+            emit(.streaming(name: peripheralName))
+            onStats?(stats)
+        }
+
+        // Car already off (CX reconnected in the driveway): don't send a single UDS frame.
+        if let v = try? await probeVoltage(), v < CarPower.dcdcOnVolts {
+            enterSleep(v, reason: String(format: "12 V %.2f V at connect, DC-DC off", v))
+        } else {
+            emit(.streaming(name: peripheralName))
+            onStats?(stats)
+        }
 
         while !Task.isCancelled {
+            if var w = wake {
+                // 30 s probes for the first 10 min (quick errands), then every 5 min so the CX can idle.
+                let interval: TimeInterval = Date().timeIntervalSince(asleepSince) < 600 ? CarPower.voltageInterval : 300
+                lock.withLock { nudged = false }
+                let until = Date().addingTimeInterval(interval)
+                while Date() < until, !lock.withLock({ nudged }) {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                guard let v = try await probeVoltage() else {
+                    // No ATRV on this adapter: nothing to watch, so fall back to a bus read every 5 min.
+                    if Date().timeIntervalSince(asleepSince) >= 300 { resume("no ATRV, periodic retry") }
+                    continue
+                }
+                if w.shouldWake(v) {
+                    resume(String(format: "12 V %.2f V, DC-DC on", v))
+                } else {
+                    wake = w
+                    emit(.waiting(sleepLabel(v)))
+                    onStats?(stats)
+                    log.flush()
+                }
+                continue
+            }
+
+            if let at = stats.adapterVoltageAt, Date().timeIntervalSince(at) < CarPower.voltageInterval {
+                // not due
+            } else if let v = try? await probeVoltage() {   // a glitch here shouldn't end the drive
+                emit(TelemetrySample(timestamp: Date(), values: [.adapterVoltage: v]))
+            }
+
             let now = Date()
             guard let batch = scheduler.nextBatch(now: now, currentECU: await session.selectedECU) else {
-                let wait = scheduler.timeUntilNextDue(now: now)
+                let wait = min(scheduler.timeUntilNextDue(now: now), CarPower.voltageInterval)
                 try await Task.sleep(nanoseconds: UInt64(max(0.01, wait) * 1_000_000_000))
                 continue
             }
@@ -184,7 +275,7 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
                     stats.pidStatus[pid.id]?.lastValue = r.value
                     stats.pidStatus[pid.id]?.lastOK = Date()
                     log.record(.ok, "\(pid.id) \(pid.field.rawValue)=\(r.value)")
-                    consecutiveTimeouts = 0
+                    busWatch.record(.answered, ecu: pid.ecu)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch OBDLinkTransport.TransportError.disconnected {
@@ -192,16 +283,23 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
                 } catch ELMError.notConnected {
                     throw ELMError.notConnected
                 } catch {
-                    // NO DATA / NRC / decode on one DID shouldn't kill the session; a timeout streak does.
+                    // NO DATA / NRC / decode on one DID shouldn't kill the session; a silent streak means car off.
                     let reason = (error as? ELMError)?.description ?? String(describing: error)
                     stats.pidStatus[pid.id, default: PIDStatus()].errorCount += 1
                     stats.pidStatus[pid.id]?.lastError = reason
                     stats.pidStatus[pid.id]?.lastErrorAt = Date()
                     log.record(.err, "\(pid.id) \(pid.field.rawValue): \(reason)")
-                    if case ELMError.timeout = error {
-                        consecutiveTimeouts += 1
-                        // Car asleep or link dead: bail out and let the outer loop reconnect.
-                        if consecutiveTimeouts >= 5 { throw ELMError.timeout }
+                    if busWatch.record(BusSleepWatch.outcome(for: error), ecu: pid.ecu) {
+                        let streak = busWatch.silentStreak
+                        let v = try await probeVoltage()
+                        if let v, v >= CarPower.dcdcOnVolts {
+                            // DC-DC still on but nobody answers: either the shutdown tail or a wedged
+                            // adapter. Reconnect (full ATZ) like before; the next connect re-checks the 12 V.
+                            log.record(.info, String(format: "bus quiet (%d misses) with 12 V %.2f V: reconnecting", streak, v))
+                            throw ELMError.timeout
+                        }
+                        enterSleep(v, reason: "\(streak) unanswered reads")
+                        break
                     }
                 }
                 scheduler.markPolled(pid, at: Date())
