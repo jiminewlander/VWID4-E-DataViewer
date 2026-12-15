@@ -51,6 +51,22 @@ final class AppModel {
     static let bookURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("drive-book.json")
     private(set) var sessionLogs: [SessionLog.File] = []
+
+    // MARK: Charging (sessions persisted next to the drive book; mock mode gets a scratch copy)
+    private(set) var chargeBook = ChargeBook()
+    private(set) var chargeTracker = ChargeTracker()
+    private var chargeBookIsPersistent = false
+    private var chargeBookDirty = false
+    private var chargeBookSavedAt = Date.distantPast
+    private var chargeModeSent = false
+    static let chargeBookURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("charge-book.json")
+    static let chargeActiveURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("charge-active.json")
+    /// The finished-session book needs a write (session ended, edited); the active file is handled separately.
+    private var chargeSessionsDirty = false
+    /// Shareable one-row-per-session CSV, rewritten on refreshDrives().
+    private(set) var chargeHistoryURL: URL?
     /// Trip being tracked on the Live Activity (arrival SoC). nil = show range instead.
     private(set) var activeTrip: TripPlan?
     /// Projection snapshotted at trip start + actual SoC trace, for the trip energy chart.
@@ -104,7 +120,7 @@ final class AppModel {
             src = MockVehicleDataSource(hz: 4, timeScale: 1, startSoCPercent: mockStartSoC ?? 68)
         } else {
             let obd = OBDVehicleDataSource(catalog: catalog)
-            obd.onStats = { [weak self] s in Task { @MainActor in self?.stats = s } }
+            obd.onStats = { [weak self] s in Task { @MainActor in self?.statsChanged(s) } }
             src = obd
         }
         source = src
@@ -141,8 +157,16 @@ final class AppModel {
         source = nil
         gps.stop()
         saveBook(force: true)
+        saveChargeBook(force: true)   // an active session is kept and resumed on the next start
+        chargeModeSent = false
         await logger.endDrive()
         await liveActivity.end()
+    }
+
+    private func statsChanged(_ s: PollStats) {
+        stats = s
+        // Car went to sleep (charge complete / unplugged and locked): the session is over.
+        if s.carAsleep, chargeTracker.active != nil { finishCharge() }
     }
 
     // MARK: Drive book (persisted history)
@@ -150,6 +174,7 @@ final class AppModel {
     /// (Re)load history for the current mode. Real mode reads disk; mock starts empty so demo data
     /// never pollutes real averages.
     private func loadBook() {
+        loadChargeBook()
         energy = EnergyModel(usableKWh: usableKWh)
         bookDirty = false
         guard !useMock else { book = DriveBook(); bookIsPersistent = false; return }
@@ -194,15 +219,28 @@ final class AppModel {
     }
 
     private func ingest(_ s: TelemetrySample) async {
-        if book.needsNewDrive(at: s.timestamp) {
-            if book.current != nil { energy.resetDrive() }
-            book.beginDrive(at: s.timestamp)
-            await logger.endDrive()   // one CSV per drive
+        let wasCharging = chargeTracker.active != nil
+        if let done = chargeTracker.ingest(energy.latest.merging(s)) { chargeFinished(done) }
+        let charging = chargeTracker.active != nil
+        if charging != wasCharging { await logger.endDrive() }   // charge sessions get their own CSV
+        syncChargeMode()
+        if charging {
+            // Parked and charging / preconditioning: live values only, no drive or Wh/mi history.
+            energy.ingest(s, integrate: false)
+            chargeBook.active = chargeTracker.active
+            chargeBookDirty = true
+            saveChargeBook()
+        } else {
+            if book.needsNewDrive(at: s.timestamp) {
+                if book.current != nil { energy.resetDrive() }
+                book.beginDrive(at: s.timestamp)
+                await logger.endDrive()   // one CSV per drive
+            }
+            energy.ingest(s)
+            book.update(from: energy)
+            bookDirty = true
+            saveBook()
         }
-        energy.ingest(s)
-        book.update(from: energy)
-        bookDirty = true
-        saveBook()
         activeTrip?.advance(driveDistanceMi: energy.driveDistanceMi)
         tripTracker?.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
                             driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
@@ -220,7 +258,8 @@ final class AppModel {
     private func connectionChanged(_ st: ConnectionState) {
         let wasStreaming = isStreaming
         connection = st
-        if wasStreaming && !isStreaming { saveBook(force: true) }
+        if wasStreaming && !isStreaming { saveBook(force: true); saveChargeBook(force: true) }
+        expireStaleCharge()
         if isStreaming && !wasStreaming { liveActivity.resetDismissal() }
         if isStreaming && !useMock { gps.start() } else { gps.stop() }
         liveActivity.update(liveActivityState(), force: true)
@@ -236,8 +275,9 @@ final class AppModel {
 
     func scenePhaseChanged(active: Bool) {
         isForeground = active
-        if !active { saveBook(force: true) }
+        if !active { saveBook(force: true); saveChargeBook(force: true) }
         if active {
+            expireStaleCharge()
             (source as? OBDVehicleDataSource)?.nudge()   // car asleep? re-check the 12 V now
             if isStreaming && !useMock { gps.start() }   // may not have been allowed to start in the background
             autoStartLiveActivityIfNeeded()
@@ -328,6 +368,125 @@ final class AppModel {
         drives = await logger.drives()
         sessionLogs = SessionLog.list(in: SessionLogs.directory)
         driveHistoryURL = writeDriveHistory()
+        chargeHistoryURL = writeChargeHistory()
+    }
+
+    // MARK: Charging
+
+    /// Session in progress (charging, or parked with climate running), nil otherwise.
+    var activeCharge: ChargeSession? { chargeTracker.active }
+
+    /// True while the active session is still getting fresh data (not just waiting out a dropout).
+    var chargeIsLive: Bool {
+        guard let a = chargeTracker.active else { return false }
+        return isStreaming && Date().timeIntervalSince(a.end) < 120
+    }
+
+    private func loadChargeBook() {
+        chargeTracker = ChargeTracker()
+        chargeBookDirty = false
+        guard !useMock else {
+            chargeBook = ChargeBook()
+            chargeBookIsPersistent = false
+            if UserDefaults.standard.bool(forKey: "demoCharge") {   // `-demoCharge YES` (CI screenshots)
+                chargeBook.add(.demoL1(endingAt: Date().addingTimeInterval(-1800)))
+            }
+            return
+        }
+        let url = Self.chargeBookURL
+        if let b = ChargeBook.load(from: url) {
+            chargeBook = b
+        } else {
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("bad-\(Int(Date().timeIntervalSince1970))"))
+            }
+            chargeBook = ChargeBook()
+        }
+        chargeBookIsPersistent = true
+        chargeBook.active = ChargeBook.loadActive(from: Self.chargeActiveURL)
+        if let a = chargeBook.active {
+            chargeTracker.resume(a, now: Date())
+            if chargeTracker.active == nil {   // went stale while the app was closed: close it out as it was
+                var t = ChargeTracker()
+                t.resume(a, now: a.end)
+                if let done = t.finish() { chargeBook.add(done) }
+                chargeBook.active = nil
+                chargeBookDirty = true
+                chargeSessionsDirty = true
+            }
+        }
+    }
+
+    /// Active session: its own small file, at most once a minute. Finished sessions: only when they change.
+    private func saveChargeBook(force: Bool = false) {
+        guard chargeBookIsPersistent else { return }
+        if chargeSessionsDirty {
+            var b = chargeBook
+            b.active = nil
+            if (try? b.save(to: Self.chargeBookURL)) != nil { chargeSessionsDirty = false }
+        }
+        guard chargeBookDirty, force || Date().timeIntervalSince(chargeBookSavedAt) > 60 else { return }
+        if (try? ChargeBook.saveActive(chargeBook.active, to: Self.chargeActiveURL)) != nil { chargeBookDirty = false }
+        chargeBookSavedAt = Date()
+    }
+
+    private func chargeFinished(_ done: ChargeSession) {
+        chargeBook.add(done)
+        chargeBook.active = nil
+        chargeBookDirty = true
+        chargeSessionsDirty = true
+        saveChargeBook(force: true)
+    }
+
+    /// Close the active session now (car asleep).
+    private func finishCharge() {
+        let a = chargeTracker.active
+        if let done = chargeTracker.finish() { chargeFinished(done) }
+        else if a != nil { chargeBook.active = nil; chargeBookDirty = true; saveChargeBook(force: true) }
+        syncChargeMode()
+    }
+
+    /// No data for a long time (dropout, app suspended): close the session at its last sample.
+    private func expireStaleCharge() {
+        guard let a = chargeTracker.active, Date().timeIntervalSince(a.end) > ChargeTracker.maxSilence else { return }
+        finishCharge()
+    }
+
+    /// Tell the OBD source to poll sparsely while a session is active.
+    private func syncChargeMode() {
+        let on = chargeTracker.active != nil
+        guard on != chargeModeSent else { return }
+        chargeModeSent = on
+        (source as? OBDVehicleDataSource)?.setChargeMode(on)
+    }
+
+    func setWallKWh(_ kwh: Double?, for id: UUID) {
+        chargeBook.setWallKWh(kwh, for: id)
+        if chargeTracker.active?.id == id { chargeTracker.setWallKWh(kwh) }
+        chargeBookDirty = true
+        chargeSessionsDirty = true
+        saveChargeBook(force: true)
+    }
+
+    func deleteCharge(_ id: UUID) {
+        chargeBook.delete(id)
+        chargeSessionsDirty = true
+        saveChargeBook(force: true)
+    }
+
+    private func writeChargeHistory() -> URL? {
+        guard !chargeBook.sessions.isEmpty || chargeBook.active != nil else { return nil }
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("id4-charge-history-\(f.string(from: Date()))\(useMock ? "-mock" : "").csv")
+        do {
+            try Data(ChargeHistoryCSV.document(chargeBook).utf8).write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     /// All drives in the book as CSV in the temp folder, named by date so the shared file is self-describing.

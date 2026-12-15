@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "vehicle": "VW MEB (ID.4 2021-2023). ALL ENTRIES UNVERIFIED: community-sourced, validate against the car before trusting.",
   "ecus": {
     "bms": {
@@ -165,6 +165,20 @@
       "pollHz": 0.0033, "verified": false, "enabled": true,
       "source": "evDash, codingABI via jolt; WiCAN uses 2 bytes x50 (same value, coarser)",
       "notes": "raw/1310.77/1000 kWh = BMS max energy content. SoH ~ this / 77 kWh (ID.4 Pro net). Every 5 min."
+    },
+    {
+      "field": "carMode", "ecu": "bms", "did": "7448",
+      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 1, "offset": 0 },
+      "pollHz": 0.2, "verified": false, "enabled": true,
+      "source": "evDash CarVWID3 ('car operation mode'), WiCAN ev_meb CHARGING",
+      "notes": "0 standby, 1 driving, 4 AC charging, 6 DC charging. Drives charge-session detection when present; pack current is the fallback. Check what it reads during a plugged-in preheat."
+    },
+    {
+      "field": "cumulativeChargedKWh", "ecu": "bms", "did": "1E32",
+      "decoder": { "byteOffset": 8, "length": 4, "signed": false, "scale": 0.00011650841201896103, "offset": 0 },
+      "pollHz": 0.0167, "verified": false, "enabled": true,
+      "source": "evDash CarVWID3 (hex chars 22-30 of the merged reply / 8583.07)",
+      "notes": "Lifetime charged energy at the pack. Multi-frame; offset assumes evDash's merged row starts at 62 1E 32. Session delta is only shown when it is within 2x of integrated pack energy, so a wrong offset just hides it."
     }
   ]
 }

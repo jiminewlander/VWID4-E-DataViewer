@@ -59,6 +59,8 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     private var loop: Task<Void, Never>?
     private var currentLog: SessionLog?
     private var nudged = false
+    /// Charge session in progress: sparse polling (see PollScheduler.setChargeMode).
+    private var chargeMode = false
 
     init(catalog: PIDCatalog) {
         self.catalog = catalog
@@ -137,6 +139,9 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     /// instead of waiting out the probe interval.
     func nudge() { lock.withLock { nudged = true } }
 
+    /// Set by the app when a charge / parked-conditioning session starts or ends.
+    func setChargeMode(_ on: Bool) { lock.withLock { chargeMode = on } }
+
     /// Manual Reconnect: forget the remembered adapter and scan fresh.
     func forgetAdapter() { transport.forgetRememberedAdapter() }
 
@@ -178,6 +183,7 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
         log.record(.info, "adapter: \(adapter)")
 
         var scheduler = PollScheduler(pids: catalog.enabledPIDs, blocks: PollScheduler.protocolBlocks(catalog))
+        var appliedChargeMode = false
         var stats = PollStats(adapterID: adapter)
         var windowStart = Date(), windowCount = 0, latencySum = 0.0
         var busWatch = BusSleepWatch()
@@ -215,6 +221,7 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
             busWatch.reset()
             stats.carAsleep = false
             scheduler = PollScheduler(pids: catalog.enabledPIDs, blocks: PollScheduler.protocolBlocks(catalog))
+            appliedChargeMode = false
             log.record(.info, "car awake (\(why)); polling resumed")
             emit(.streaming(name: peripheralName))
             onStats?(stats)
@@ -257,6 +264,13 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
                 // not due
             } else if let v = try? await probeVoltage() {   // a glitch here shouldn't end the drive
                 emit(TelemetrySample(timestamp: Date(), values: [.adapterVoltage: v]))
+            }
+
+            let wantCharge = lock.withLock { chargeMode }
+            if wantCharge != appliedChargeMode {
+                scheduler.setChargeMode(wantCharge)
+                appliedChargeMode = wantCharge
+                log.record(.info, wantCharge ? "charge mode: sparse polling (15 s per DID, Clima 60 s)" : "charge mode off: normal polling")
             }
 
             let now = Date()

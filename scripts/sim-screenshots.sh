@@ -49,6 +49,12 @@ for appearance in dark light; do
     xcrun simctl io "$UDID" screenshot "$OUT/$tab-$appearance.png"
     echo "shot $tab-$appearance"
   done
+  # Charge tab with a synthetic 120 V overnight session (plus a plugged-in preheat at the end).
+  xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+  xcrun simctl launch "$UDID" "$BUNDLE" -startTab charge -demoCharge YES -appearance "$appearance" >/dev/null
+  sleep 10
+  xcrun simctl io "$UDID" screenshot "$OUT/charge-$appearance.png"
+  echo "shot charge-$appearance"
   # Trip energy chart: mock drive fast-forwarded 60 mi into a 98 mi trip.
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
   xcrun simctl launch "$UDID" "$BUNDLE" -startTab trip -demoTrip YES -appearance "$appearance" >/dev/null

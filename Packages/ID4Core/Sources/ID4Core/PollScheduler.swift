@@ -9,6 +9,25 @@ public struct PollScheduler: Sendable {
     /// ATSP6 -> ATSP7 re-select (Dec 14 log: ~236 switches, ~33% of bus time), so make one visit do it all.
     public let blocks: [String: String]
     private var lastPolled: [String: Date] = [:]
+    /// Charge mode: cap every DID at this rate (nil = catalog rates). L1 power is steady for hours, and every
+    /// request is a CAN frame, so a charge session polls ~1/15 Hz instead of ~9 req/s.
+    public var maxHz: Double?
+    /// ECUs capped at a quarter of `maxHz` while capped (Climatronic: let it nap unless we're preheating).
+    public var slowECUs: Set<String> = []
+
+    /// Sparse profile for charging: 15 s per DID, Climatronic every 60 s.
+    public static let chargeMaxHz = 1.0 / 15
+
+    public mutating func setChargeMode(_ on: Bool, slowECUs: Set<String> = ["climate"]) {
+        maxHz = on ? Self.chargeMaxHz : nil
+        self.slowECUs = on ? slowECUs : []
+    }
+
+    /// Rate actually used for `p` under the current cap.
+    public func effectiveHz(_ p: PIDDefinition) -> Double {
+        guard let cap = maxHz else { return p.pollHz }
+        return min(p.pollHz, slowECUs.contains(p.ecu) ? cap / 4 : cap)
+    }
 
     public init(pids: [PIDDefinition], blocks: [String: String] = [:]) {
         self.pids = pids.filter { $0.enabled && $0.pollHz > 0 }
@@ -22,7 +41,7 @@ public struct PollScheduler: Sendable {
 
     private func overdue(_ p: PIDDefinition, now: Date) -> TimeInterval {
         guard let last = lastPolled[p.id] else { return .infinity }
-        return now.timeIntervalSince(last) - 1 / p.pollHz
+        return now.timeIntervalSince(last) - 1 / effectiveHz(p)
     }
 
     /// Due PIDs on the ECU with the most overdue item (plus its block, if any). Empty when nothing is due.
@@ -47,7 +66,7 @@ public struct PollScheduler: Sendable {
         guard let block = blocks[ecu] else { return batch }
         let ids = Set(batch.map(\.id))
         let extra = pids.filter { p in
-            !ids.contains(p.id) && blocks[p.ecu] == block && overdue(p, now: now) >= -0.5 / p.pollHz
+            !ids.contains(p.id) && blocks[p.ecu] == block && overdue(p, now: now) >= -0.5 / effectiveHz(p)
         }
         let all = batch + extra
         var order: [String] = [ecu]
