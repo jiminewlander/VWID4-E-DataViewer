@@ -10,7 +10,16 @@ Status: **skeleton**. Runs end to end on mock data. Live OBD path is written but
 open ID4Energy.xcodeproj     # open the PROJECT, not the folder
 ```
 
-Pick the **ID4Energy** scheme and an iPhone simulator or your device (not "My Mac"). Set your Team under Signing & Capabilities to run on a phone; BLE needs real hardware.
+Pick the **ID4Energy** scheme and an iPhone simulator or your device (not "My Mac"). BLE needs real hardware.
+
+**Signing (one time per Mac):** put your team ID in a gitignored file so Xcode never edits `project.pbxproj` (which made `git pull` fail):
+
+```sh
+cp Config/Local.xcconfig.example Config/Local.xcconfig
+# edit it: DEVELOPMENT_TEAM = <your 10-char team ID>
+```
+
+Team ID: Xcode > Settings > Accounts > your Apple ID > Team (a free Personal Team works), or developer.apple.com/account > Membership details. `Config/Signing.xcconfig` includes it for both targets. **Don't pick the team in Signing & Capabilities**; if Xcode already shows your team there, leave it. If `git status` ever shows `project.pbxproj` modified, `git checkout -- ID4Energy.xcodeproj/project.pbxproj`.
 
 The project is generated from `project.yml`. After changing it (or adding/removing files), run `brew install xcodegen && xcodegen generate` and commit the result; CI fails if they drift.
 
@@ -56,7 +65,7 @@ Shows SoC, rolling 30 mi Wh/mi, and range, or projected arrival SoC while a trip
 - **CarPlay:** iOS 26 shows third-party Live Activities on the CarPlay dashboard with no CarPlay entitlement. The extension opts into `.supplementalActivityFamilies([.small])` so CarPlay (and Apple Watch Smart Stack) get a 3-number layout instead of the compact Dynamic Island views. A full CarPlay app (templates) needs Apple's Driving Task entitlement and is out of scope.
 - **Updates are local**, no APNs server. `bluetooth-central` keeps the poll loop running while locked; each sample calls `update()`, which forwards at most every 10 s (or immediately on link up/down). Stale date is 2 min, so a dead link greys the activity out.
 - **Gotchas:** ActivityKit only *starts* an activity from the foreground (auto-start retries when the app becomes active). Max lifetime is ~8 h active. Swiping it away suppresses auto-start until the next connection. The extension targets iOS 18+; the app still runs on 17 without the activity.
-- **Signing (free Personal Team works):** the extension is a second bundle ID, `com.jiminewlander.id4energy.widgets`. In Xcode select your team on *both* targets (ID4Energy and ID4Widgets) under Signing & Capabilities. No App Group, push, or special entitlement is needed, because all data rides in the activity's `ContentState`. Free-team limits still apply: re-run from Xcode every 7 days, and the extension counts toward the 10 App IDs / 7 days limit.
+- **Signing (free Personal Team works):** the extension is a second bundle ID, `com.jiminewlander.id4energy.widgets`. Both targets (ID4Energy and ID4Widgets) get the team from `Config/Local.xcconfig` (see Build). No App Group, push, or special entitlement is needed, because all data rides in the activity's `ContentState`. Free-team limits still apply: re-run from Xcode every 7 days, and the extension counts toward the 10 App IDs / 7 days limit.
 
 ## Weather
 
