@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "vehicle": "VW MEB (ID.4 2021-2023). ALL ENTRIES UNVERIFIED: community-sourced, validate against the car before trusting.",
   "ecus": {
     "bms": {
@@ -83,7 +83,7 @@
       "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.1, "offset": 0 },
       "pollHz": 0.5, "verified": false, "enabled": true,
       "source": "MEB UDS list ('HV auxiliary consumer power')",
-      "notes": "(A*256+B)/10 kW. All HV auxiliaries (climate compressor, PTC heaters, DC-DC), so it reads a bit above pure HVAC."
+      "notes": "(A*256+B)/10 kW. All HV auxiliaries. Car-checked 2026-12-14/15: equals 0360 x pack V at every sample; heater off 0.24 kW avg, heater on 26F 3.7 kW avg (6.8 peak). = cabin PTC/compressor + battery heater (1620) + ~0.2 kW base. EnergyModel splits it with HVACSplit."
     },
     {
       "field": "odometerKm", "ecu": "gateway", "did": "295A", "responses": 1,
@@ -123,7 +123,7 @@
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.25, "offset": 0 },
       "pollHz": 0.2, "verified": false, "enabled": true,
       "source": "evDash, jolt obd-meb.md",
-      "notes": "A/4 A. HV battery PTC heater only (0 on warm drives), not the cabin heater."
+      "notes": "A/4 A, HV side: x pack V = heater kW. 2026-12-15 (pack 0-3C): 3.5 A for 11 min, 0364 dropped ~1.5 kW when it switched off; fit coefficient 0.336 kW/A (~pack V). Battery heater only, not the cabin heater."
     },
     {
       "field": "hvAuxCurrentA", "ecu": "gateway", "did": "0360",
@@ -146,11 +146,11 @@
       "notes": "Multi-frame. Bytes 5-6 = compressor power in W (0 / 935 / 2618 W seen). Byte 0 bit 0 = on, bytes 1-4 = speed setpoint/actual."
     },
     {
-      "field": "ptcAirRaw", "ecu": "climate", "did": "0801",
-      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 1, "offset": 0 },
+      "field": "ptcHeaterKW", "ecu": "climate", "did": "0801",
+      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 0.1, "offset": 0 },
       "pollHz": 0.1, "verified": false, "enabled": true,
       "source": "evDash ('PTC air heater inside, A'), jolt (raw only)",
-      "notes": "Scale unknown: logged raw. Compare full reply in the session log against 0364 with heat on vs off."
+      "notes": "A/10 kW (raw = 100 W units). Fit 2026-12-15 heater-on drive: 0364 = 0.098*raw + 0.336*1620A + 0.18, R^2 0.99; raw 58 = 5.8 kW peak, ~17-20 steady at -3C. 0 with heater off. Only 1 drive: treat as provisional."
     },
     {
       "field": "energyContentKWh", "ecu": "akku", "did": "2AB8",

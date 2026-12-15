@@ -10,7 +10,8 @@ struct TripEnergySection: View {
     let tracker: TripTracker
 
     var body: some View {
-        let live = tracker.liveArrivalSoC(estimator: model.tripEstimator)
+        let live = tracker.liveArrivalSoC(estimator: model.tripEstimator,
+                                          overrides: model.liveOverrides(for: tracker.input))
         VStack(alignment: .leading, spacing: DS.Space.xl) {
             headline
             Card { chart(live: live) }

@@ -73,4 +73,27 @@ final class TripTrackerTests: XCTestCase {
         XCTAssertEqual(t.currentSoCPercent, s.endSoCPercent, accuracy: 0.01)
         XCTAssertGreaterThan(t.points.count, 100)
     }
+
+    func testConditioningBucketUsesBatteryHeaterAndKeepsSum() {
+        var t = TripTracker(input: input, estimator: est)
+        let t0 = Date(timeIntervalSince1970: 0)
+        t.update(driveDistanceMi: 0, driveEnergyKWh: 0, driveHvacKWh: 0, driveConditioningKWh: 0, socPercent: 90, at: t0)
+        t.update(driveDistanceMi: 5, driveEnergyKWh: 2.0, driveHvacKWh: 0.6, driveConditioningKWh: 0.25,
+                 socPercent: 87.5, at: t0 + 20)
+        XCTAssertEqual(t.conditioningKWh!, 0.25, accuracy: 1e-9)
+        let byCat = Dictionary(uniqueKeysWithValues: t.categories.map { ($0.category, $0.actualPercent) })
+        XCTAssertEqual(byCat[.conditioning]!!, 0.25 / t.usableKWh * 100, accuracy: 1e-9)
+        let sum = t.categories.compactMap(\.actualPercent).reduce(0, +)
+        XCTAssertEqual(sum, t.packKWh / t.usableKWh * 100, accuracy: 1e-9)
+    }
+
+    func testLiveHvacOverrideMovesReprojection() {
+        var t = TripTracker(input: input, estimator: est)
+        let t0 = Date(timeIntervalSince1970: 0)
+        t.update(driveDistanceMi: 0, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: 90, at: t0)
+        var hot = input; hot.hvacKW = 6
+        var off = input; off.hvacKW = 0; off.hvacOn = false
+        XCTAssertLessThan(t.liveArrivalSoC(estimator: est, overrides: hot), t.liveArrivalSoC(estimator: est))
+        XCTAssertGreaterThan(t.liveArrivalSoC(estimator: est, overrides: off), t.liveArrivalSoC(estimator: est))
+    }
 }

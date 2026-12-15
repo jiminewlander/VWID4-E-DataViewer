@@ -8,8 +8,12 @@ public struct VehicleParams: Sendable, Equatable, Codable {
     public var crr = 0.009              // (guess)
     public var etaDrive = 0.88          // battery → wheel (guess)
     public var auxKW = 0.30             // 12 V, screens, pumps (guess)
-    public var batteryAlphaPerC = 0.004 // drive-power penalty per °C below ref (guess)
-    public var batteryRefC = 20.0
+    /// Cold-pack drive penalty: alpha x (ref - packC), capped. Fit to 2 car drives (speculative):
+    /// pack 6C (2026-12-14) drove within ~2% of the model, pack 0-3C (2026-12-15) ~12% over it
+    /// (pack resistance 66 -> 92 mOhm, regen capped). Was 0.004/C below 20C, which gave 5.6% at 6C and 7% at 2C.
+    public var batteryAlphaPerC = 0.018
+    public var batteryRefC = 8.0
+    public var batteryPenaltyMax = 0.35
 
     public init() {}
 }
@@ -46,7 +50,9 @@ public struct PhysicsTripEstimator: TripEstimator {
         let wind = driveWind - driveStill
 
         let battC = Units.fToC(i.batteryTempF ?? i.outsideTempF)
-        let cold = driveWind * p.batteryAlphaPerC * max(0, p.batteryRefC - battC)
+        let cold = driveWind * min(p.batteryAlphaPerC * max(0, p.batteryRefC - battC), p.batteryPenaltyMax)
+        // hvacKW is cabin-only (live: 0364 minus battery heater and base; fallback: CabinClimate UA model),
+        // so it doesn't double-count auxKW.
         let hvac = i.hvacOn ? max(i.hvacKW, 0) * hours : 0
         let aux = p.auxKW * hours
         let total = driveStill + wind + cold + hvac + aux

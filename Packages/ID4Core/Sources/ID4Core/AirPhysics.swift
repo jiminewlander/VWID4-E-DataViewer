@@ -49,7 +49,10 @@ public enum AirPhysics {
 /// Cabin HVAC steady-state draw. US ID.4 has no heat pump: PTC resistive heat, COP ~0.95.
 /// Time-based (kW), so slow trips correctly cost more per mile.
 public struct CabinClimate: Sendable, Equatable {
-    public var uaWPerK = 125.0        // cabin heat loss incl. fresh air (guess)
+    /// Cabin heat loss incl. fresh air. Was 125 (guess). 2026-12-15 car data: ~1.5 kW cabin PTC held a
+    /// still-warming cabin at 18.6C with -3.5C outside, so true UA is <= ~65 W/K. 80 keeps some margin.
+    /// Only the fallback now: when the car is streaming, the trip model uses live 0364 instead.
+    public var uaWPerK = 80.0
     public var copHeat = 0.95
     public var copCool = 2.5          // (guess)
     public var maxSolarKW = 0.5       // clear-sky daytime gain (guess)

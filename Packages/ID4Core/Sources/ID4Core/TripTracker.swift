@@ -4,9 +4,9 @@ import Foundation
 public enum TripEnergyCategory: String, CaseIterable, Sendable, Identifiable {
     /// Wheels: rolling, aero, wind, cold-pack penalty, regen net.
     case driving
-    /// Cabin HVAC (PTC heater + compressor), from the HVAC power DID.
+    /// Cabin HVAC (PTC heater + compressor): HV aux power (0364) minus battery heater and base load.
     case climate
-    /// Pack heater / cooling while driving. No verified DID yet, so actual stays nil.
+    /// HV battery heater while driving (DID 1620). nil when the car hasn't reported it (mock, old catalogs).
     case conditioning
     /// 12 V, screens, pumps. Not measured: estimated as a constant load over trip time.
     case other
@@ -71,10 +71,12 @@ public struct TripTracker: Sendable {
     public private(set) var drivenMi: Double = 0
     public private(set) var packKWh: Double = 0
     public private(set) var climateKWh: Double = 0
+    /// Battery heater energy. nil until a conditioning counter has been fed in.
+    public private(set) var conditioningKWh: Double?
     public private(set) var elapsedHours: Double = 0
     public private(set) var currentSoCPercent: Double
 
-    private var last: (distance: Double, energy: Double, hvac: Double, time: Date)?
+    private var last: (distance: Double, energy: Double, hvac: Double, conditioning: Double, time: Date)?
     private let pointSpacingMi = 0.25
 
     public init(input: TripInput, estimator: some TripEstimator, auxKW: Double = VehicleParams().auxKW) {
@@ -87,17 +89,20 @@ public struct TripTracker: Sendable {
 
     /// - Parameters: the EnergyModel's cumulative drive counters and the latest BMS SoC (nil = derive from energy).
     public mutating func update(driveDistanceMi d: Double, driveEnergyKWh e: Double, driveHvacKWh h: Double,
-                                socPercent: Double?, at time: Date) {
-        defer { last = (d, e, h, time) }
+                                driveConditioningKWh c: Double? = nil, socPercent: Double?, at time: Date) {
+        if c != nil, conditioningKWh == nil { conditioningKWh = 0 }
+        let cc = c ?? 0
+        defer { last = (d, e, h, cc, time) }
         guard let l = last else { return }
         // Any counter going backwards = EnergyModel was reset (reconnect). Rebase, don't integrate.
-        guard d >= l.distance, h >= l.hvac, time >= l.time else { return }
+        guard d >= l.distance, h >= l.hvac, cc >= l.conditioning, time >= l.time else { return }
         let dt = time.timeIntervalSince(l.time)
         guard dt <= 30 else { return }   // app suspended / link dropped: skip the gap
 
         drivenMi += d - l.distance
         packKWh += e - l.energy
         climateKWh += h - l.hvac
+        if conditioningKWh != nil { conditioningKWh! += cc - l.conditioning }
         elapsedHours += dt / 3600
         currentSoCPercent = socPercent ?? (startSoCPercent - packKWh / usableKWh * 100)
 
@@ -154,12 +159,12 @@ public struct TripTracker: Sendable {
             projected[TripEnergyCategory.of(line.kind), default: 0] += line.kWh * progress
         }
         let other = auxKW * elapsedHours
-        let driving = packKWh - climateKWh - other
+        let driving = packKWh - climateKWh - (conditioningKWh ?? 0) - other
         return TripEnergyCategory.allCases.map { c in
             let actual: Double? = switch c {
             case .driving: pct(driving)
             case .climate: pct(climateKWh)
-            case .conditioning: nil
+            case .conditioning: conditioningKWh.map(pct)
             case .other: pct(other)
             }
             return CategoryLine(category: c, actualPercent: actual, projectedPercent: pct(projected[c] ?? 0),
@@ -220,7 +225,8 @@ extension TripTracker {
             steps += 1
             energy.ingest(sim.step(dt: dt, at: t))
             tracker.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
-                           driveHvacKWh: energy.driveHvacKWh, socPercent: energy.latest[.socPercent], at: t)
+                           driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
+                           socPercent: energy.latest[.socPercent], at: t)
         }
         return Simulated(tracker: tracker, endSoCPercent: sim.socPercent)
     }
