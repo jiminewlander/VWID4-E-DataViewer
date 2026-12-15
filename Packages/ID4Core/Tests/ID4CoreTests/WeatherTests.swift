@@ -63,17 +63,19 @@ final class PhysicsTripEstimatorTests: XCTestCase {
     }
 
     func testDocSanityCheckSeaLevel65() {
-        // Doc: 65 mph, 20 °C, no wind → ~280 Wh/mi from the pack + ~5 aux.
+        // Car-fit params (CdA 0.55, Crr 0.0095, 2026-12-15): 65 mph, 20 °C, sea level, no wind → ~248 Wh/mi incl. aux.
+        // (Doc prior with CdA 0.71 was ~284.)
         let e = est.estimate(input(density: ratio(tempF: 68, hPa: 1013.25)))
         XCTAssertFalse(e.isPlaceholder)
-        XCTAssertEqual(e.whPerMi, 284, accuracy: 4)
+        XCTAssertEqual(e.whPerMi, 248, accuracy: 4)
         XCTAssertEqual(e.breakdown.map(\.kWh).reduce(0, +), e.totalKWh, accuracy: 1e-9)
     }
 
     func testAlbuquerqueAltitude() {
-        // Doc: ~18% thinner air drops 65 mph from ~285 to ~255 Wh/mi (68 °F so no cold-battery term).
+        // ~18% thinner air drops 65 mph from ~248 to ~223 Wh/mi (68 °F so no cold-battery term). The I-40 run
+        // measured ~223 Wh/mi flat-equivalent at 70 mph, 41 °F, so this is in the right place.
         let e = est.estimate(input(tempF: 68, density: ratio(tempF: 68, hPa: 833)))
-        XCTAssertEqual(e.whPerMi, 252, accuracy: 4)
+        XCTAssertEqual(e.whPerMi, 223, accuracy: 4)
     }
 
     func testHeadwindCostsMoreThanTailwindSaves() {
@@ -113,8 +115,8 @@ final class PhysicsTripEstimatorTests: XCTestCase {
         let cold = est.estimate(input(tempF: 32))
         let line = cold.breakdown.first { $0.label == "Cold battery" }!.kWh
         let drive = cold.breakdown.prefix(2).map(\.kWh).reduce(0, +)
-        // 32 °F = 0 °C pack: 0.018/°C below 8 °C (refit to the Dec 14/15 car drives).
-        XCTAssertEqual(line / drive, 0.018 * 8, accuracy: 1e-6)
+        // 32 °F = 0 °C pack: 0.006/°C below 8 °C (refit to three Dec 14/15 car drives).
+        XCTAssertEqual(line / drive, 0.006 * 8, accuracy: 1e-6)
         XCTAssertEqual(warm.breakdown.first { $0.label == "Cold battery" }!.kWh, 0)
         // Warm pack (preconditioned on the plug) removes it.
         let precond = est.estimate(input(tempF: 32, battF: 70))

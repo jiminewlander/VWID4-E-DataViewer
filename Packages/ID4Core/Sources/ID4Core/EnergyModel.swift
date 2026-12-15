@@ -22,7 +22,15 @@ public struct EnergyModel: Sendable {
         }
     }
 
+    /// kWh per 100% of the dash (HMI) SoC. Car-measured: 2AB8 energy / HMI SoC = 66.6-67.1 kWh over 4 reads
+    /// (2026-12-14/15), and integrated pack energy matches 2AB8 deltas within 1.5-6%. The old 77 kWh overstated
+    /// remaining energy and range by ~15%. 2AB2 (71.8 kWh) includes a bottom buffer the dash SoC doesn't show.
+    public static let kWhPerFullSoC = 66.7
+
+    /// Converts dash SoC % to kWh (see `kWhPerFullSoC`). Name kept for the existing call sites.
     public var usableKWh: Double
+    /// 2AB8 is polled every 30 s; older than this, fall back to SoC x usableKWh.
+    public var energyContentMaxAge: TimeInterval = 120
     /// Gaps longer than this are not integrated (dropped BLE link, app suspended).
     public var maxGap: TimeInterval = 5
 
@@ -44,18 +52,21 @@ public struct EnergyModel: Sendable {
     public private(set) var history: [Point] = []
 
     private var lastTimestamp: Date?
+    /// When 2AB8 last arrived (merged samples keep old values, so track freshness separately).
+    private var energyContentAt: Date?
     private var lastHistoryDistance: Double = -1
     /// Keep one point per 0.1 mi; 100 mi window = ~1000 points.
     private let historyResolutionMi = 0.1
     private let historyMaxMi = 150.0
 
-    public init(usableKWh: Double = 77) {
+    public init(usableKWh: Double = EnergyModel.kWhPerFullSoC) {
         self.usableKWh = usableKWh
     }
 
     public mutating func ingest(_ partial: TelemetrySample) {
         let merged = latest.merging(partial)
         defer { latest = merged }
+        if partial[.energyContentKWh] != nil { energyContentAt = partial.timestamp }
         let split = HVACSplit(merged)
         if merged[.batteryHeaterA] != nil, driveConditioningKWh == nil { driveConditioningKWh = 0 }
         guard let prev = lastTimestamp else {
@@ -182,7 +193,14 @@ public struct EnergyModel: Sendable {
         return out.reversed()
     }
 
-    public var remainingKWh: Double? { latest[.socPercent].map { $0 / 100 * usableKWh } }
+    /// Remaining energy: the BMS's own energy-content reading (2AB8) while it's fresh, else dash SoC x usableKWh.
+    public var remainingKWh: Double? {
+        if let e = latest[.energyContentKWh], e > 0, let at = energyContentAt,
+           latest.timestamp.timeIntervalSince(at) <= energyContentMaxAge {
+            return e
+        }
+        return latest[.socPercent].map { $0 / 100 * usableKWh }
+    }
 
     public func projectedRangeMi(windowMi: Double = 30) -> Double? {
         guard let kwh = remainingKWh, let whmi = rollingWhPerMi(miles: windowMi) ?? driveWhPerMi, whmi > 50 else { return nil }

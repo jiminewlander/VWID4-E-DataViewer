@@ -63,7 +63,7 @@ struct DriveSimulator {
     var speedMph: Double = 0
     var socPercent: Double = 68
     var odometerKm: Double = 18_342
-    let usableKWh = 77.0
+    let usableKWh = EnergyModel.kWhPerFullSoC
     let outsideC = 1.0
     let hvacKW = 2.3
 

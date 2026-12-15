@@ -21,7 +21,7 @@ public struct TripInput: Sendable, Equatable {
     public var batteryTempF: Double?
 
     public init(distanceMi: Double, cruiseMph: Double, outsideTempF: Double, headwindMph: Double,
-                hvacKW: Double, hvacOn: Bool, startSoCPercent: Double, usableKWh: Double = 77,
+                hvacKW: Double, hvacOn: Bool, startSoCPercent: Double, usableKWh: Double = EnergyModel.kWhPerFullSoC,
                 observedWhPerMi: Double? = nil, airDensityRatio: Double = 1,
                 undirectedWindMph: Double = 0, batteryTempF: Double? = nil) {
         self.distanceMi = distanceMi

@@ -17,8 +17,8 @@ final class AppModel {
     var liveActivityAutoStart: Bool {
         didSet { UserDefaults.standard.set(liveActivityAutoStart, forKey: "liveActivityAutoStart") }
     }
-    /// 2023 ID.4 Pro: 77 kWh usable.
-    var usableKWh: Double = 77
+    /// kWh per 100% dash SoC (car-measured 66.7, see EnergyModel.kWhPerFullSoC). Range uses live 2AB8 when fresh.
+    var usableKWh: Double = EnergyModel.kWhPerFullSoC
     /// Used for ISA pressure when there's no forecast and no GPS altitude: Albuquerque ~1,620 m.
     var fallbackElevationM: Double = 1620
 
@@ -33,15 +33,14 @@ final class AppModel {
     private let gps = DriveGPS()
     private(set) var lastFix: GPSFix?
 
-    // MARK: 12 V health (465D from the DC-DC vs the CX's own ATRV)
-    private var dcdcVoltWatch = OverVoltageWatch()
+    // MARK: 12 V health. ATRV (CX at the OBD pin) is the real 12 V; 465D reads ~0.9 V high, shown for reference.
     private var adapterVoltWatch = OverVoltageWatch()
     /// Shareable one-row-per-drive CSV, rewritten on refreshDrives().
     private(set) var driveHistoryURL: URL?
 
     // MARK: Live state
     private(set) var connection: ConnectionState = .idle
-    private(set) var energy = EnergyModel(usableKWh: 77)
+    private(set) var energy = EnergyModel()
     private(set) var stats = PollStats()
     private(set) var drives: [DriveLogger.DriveFile] = []
     /// Rolling history + drive list. Persisted to disk in real (OBD) mode only; mock gets a scratch copy.
@@ -82,13 +81,10 @@ final class AppModel {
         (source as? OBDVehicleDataSource)?.recordGPS(f)
     }
 
-    /// Set when either 12 V reading has been above 15.5 V for 2 min. Text names the source(s) and peak.
+    /// Set when the 12 V at the OBD pin (ATRV) has been above 15.5 V for 2 min.
     var voltageAlert: String? {
-        var parts: [String] = []
-        if dcdcVoltWatch.alerting, let p = dcdcVoltWatch.peak { parts.append(String(format: "DC-DC %.2f V", p)) }
-        if adapterVoltWatch.alerting, let p = adapterVoltWatch.peak { parts.append(String(format: "CX %.2f V", p)) }
-        guard !parts.isEmpty else { return nil }
-        return "12 V above \(Fmt.num(OverVoltageWatch.threshold, 1)) V for 2+ min (" + parts.joined(separator: ", ") + ")"
+        guard adapterVoltWatch.alerting, let p = adapterVoltWatch.peak else { return nil }
+        return "12 V above \(Fmt.num(OverVoltageWatch.threshold, 1)) V for 2+ min (peak \(String(format: "%.2f", p)) V at OBD pin)"
     }
 
     var latest: TelemetrySample { energy.latest }
@@ -212,7 +208,6 @@ final class AppModel {
                             driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
                             socPercent: latest[.socPercent], at: latest.timestamp)
         liveActivity.update(liveActivityState())
-        if let v = s[.lowVoltageBattery] { dcdcVoltWatch.update(v, at: s.timestamp) }
         if let v = s[.adapterVoltage] { adapterVoltWatch.update(v, at: s.timestamp) }
         if loggingEnabled {
             var row = energy.latest

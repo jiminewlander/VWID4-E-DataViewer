@@ -4,14 +4,19 @@ import Foundation
 /// Values marked guess get replaced by on-device calibration (RLS, not yet built).
 public struct VehicleParams: Sendable, Equatable, Codable {
     public var massKg = 2150.0          // curb 2,068 + driver/cargo (guess, user-set)
-    public var cdA = 0.71               // m², Cd 0.28 × A 2.55 (guess)
-    public var crr = 0.009              // (guess)
+    /// Effective CdA at etaDrive 0.88. Fit 2026-12-15 on ~5 min of I-40 at 112 kph with GPS grade (+1.3%):
+    /// 0.51, stable across windows; 0.57-0.64 if the true drivetrain efficiency is higher or Crr lower; wind unknown.
+    /// 0.55 + crr 0.0095 reproduce both measured 52 m work->home climbs (52 / 59 m implied). Was 0.71 (Cd 0.28 x 2.55 guess).
+    public var cdA = 0.55
+    /// Fit from the Dec 14 city climb (cold tires); was 0.009.
+    public var crr = 0.0095
     public var etaDrive = 0.88          // battery → wheel (guess)
     public var auxKW = 0.30             // 12 V, screens, pumps (guess)
-    /// Cold-pack drive penalty: alpha x (ref - packC), capped. Fit to 2 car drives (speculative):
-    /// pack 6C (2026-12-14) drove within ~2% of the model, pack 0-3C (2026-12-15) ~12% over it
-    /// (pack resistance 66 -> 92 mOhm, regen capped). Was 0.004/C below 20C, which gave 5.6% at 6C and 7% at 2C.
-    public var batteryAlphaPerC = 0.018
+    /// Cold-pack drive penalty: alpha x (ref - packC), capped. Car drives vs the refit model:
+    /// pack 6C +4%, pack 2.5C (warm car, uphill) 0%, pack 1.5C (cold-soaked, downhill, regen capped) +15%.
+    /// So the big hit is cold-soak + regen cap, not pack temp alone; keep a mild slope until a route model
+    /// can carry regen limits. 0.006 -> ~4% at 1.5C, ~10% at -10C. (PR 12 had 0.018, too strong.)
+    public var batteryAlphaPerC = 0.006
     public var batteryRefC = 8.0
     public var batteryPenaltyMax = 0.35
 
