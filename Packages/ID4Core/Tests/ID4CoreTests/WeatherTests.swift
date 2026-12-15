@@ -38,12 +38,12 @@ final class AirPhysicsTests: XCTestCase {
 
     func testCabinClimatePTC() {
         let c = CabinClimate()
-        // Doc: ~2.6 kW of heat at 0 °C ambient / 21 °C setpoint; PTC COP 0.95 → ~2.76 kW electric.
-        XCTAssertEqual(c.steadyStateKW(outsideC: 0), 2.76, accuracy: 0.01)
+        // UA 80 W/K (2026-12-15 car data): 1.68 kW of heat at 0 °C ambient / 21 °C setpoint; PTC COP 0.95 → ~1.77 kW electric.
+        XCTAssertEqual(c.steadyStateKW(outsideC: 0), 80 * 21 / 0.95 / 1000, accuracy: 0.01)
         XCTAssertEqual(c.steadyStateKW(outsideC: 21), 0, accuracy: 1e-9)
         let shade = c.steadyStateKW(outsideC: 35, solarFraction: 0)
         let sun = c.steadyStateKW(outsideC: 35, solarFraction: 1)
-        XCTAssertEqual(shade, 0.7, accuracy: 0.01)
+        XCTAssertEqual(shade, 80 * 14 / 2.5 / 1000, accuracy: 0.01)
         XCTAssertEqual(sun - shade, 0.2, accuracy: 0.01)
     }
 }
@@ -113,7 +113,8 @@ final class PhysicsTripEstimatorTests: XCTestCase {
         let cold = est.estimate(input(tempF: 32))
         let line = cold.breakdown.first { $0.label == "Cold battery" }!.kWh
         let drive = cold.breakdown.prefix(2).map(\.kWh).reduce(0, +)
-        XCTAssertEqual(line / drive, 0.004 * 20, accuracy: 1e-6)
+        // 32 °F = 0 °C pack: 0.018/°C below 8 °C (refit to the Dec 14/15 car drives).
+        XCTAssertEqual(line / drive, 0.018 * 8, accuracy: 1e-6)
         XCTAssertEqual(warm.breakdown.first { $0.label == "Cold battery" }!.kWh, 0)
         // Warm pack (preconditioned on the plug) removes it.
         let precond = est.estimate(input(tempF: 32, battF: 70))
