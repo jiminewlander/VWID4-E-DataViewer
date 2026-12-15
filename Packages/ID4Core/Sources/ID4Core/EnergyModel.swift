@@ -212,10 +212,10 @@ public struct HVACSplit: Sendable, Equatable {
         let base = min(max(baseKW, 0), t)
         let heaterRaw = max(s[.batteryHeaterA] ?? 0, 0) * (s[.packVoltage] ?? Self.nominalPackV) / 1000
         let heater = min(heaterRaw, t - base)
-        totalKW = t
-        baseKW = base
-        batteryHeaterKW = heater
-        cabinKW = max(t - base - heater, 0)
+        self.totalKW = t
+        self.baseKW = base
+        self.batteryHeaterKW = heater
+        self.cabinKW = max(t - base - heater, 0)
     }
 }
 
