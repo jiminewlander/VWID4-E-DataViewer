@@ -7,7 +7,11 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    DEVELOPMENT_TEAM: ""   # set your team ID locally to run on device
+# Signing: DEVELOPMENT_TEAM comes from gitignored Config/Local.xcconfig via
+# Signing.xcconfig. Don't set it here or in Xcode, or project.pbxproj changes.
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
 packages:
   ID4Core:
     path: Packages/ID4Core

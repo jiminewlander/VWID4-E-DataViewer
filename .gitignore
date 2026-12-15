@@ -6,3 +6,6 @@ DerivedData/
 *.ipa
 build/
 screenshots/
+
+# Local signing (team ID). Template: Config/Local.xcconfig.example
+Config/Local.xcconfig

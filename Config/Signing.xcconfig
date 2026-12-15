@@ -1,0 +1,9 @@
+// Committed. Shared signing settings for every target (app + ID4Widgets).
+// Your team ID lives in Config/Local.xcconfig, which is gitignored, so
+// picking a team never edits project.pbxproj. See Local.xcconfig.example.
+// CI builds with CODE_SIGNING_ALLOWED=NO and has no Local.xcconfig.
+
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"
