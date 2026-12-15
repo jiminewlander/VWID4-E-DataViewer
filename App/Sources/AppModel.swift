@@ -184,7 +184,8 @@ final class AppModel {
         saveBook()
         activeTrip?.advance(driveDistanceMi: energy.driveDistanceMi)
         tripTracker?.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
-                            driveHvacKWh: energy.driveHvacKWh, socPercent: latest[.socPercent], at: latest.timestamp)
+                            driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
+                            socPercent: latest[.socPercent], at: latest.timestamp)
         liveActivity.update(liveActivityState())
         if loggingEnabled { await logger.log(energy.latest) }
     }
@@ -239,7 +240,8 @@ final class AppModel {
         activeTrip = p
         var tracker = TripTracker(input: tripInput(for: p, distanceMi: p.distanceMi), estimator: tripEstimator)
         tracker.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
-                       driveHvacKWh: energy.driveHvacKWh, socPercent: latest[.socPercent], at: latest.timestamp)
+                       driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
+                            socPercent: latest[.socPercent], at: latest.timestamp)
         tripTracker = tracker
         if !liveActivity.isActive { startLiveActivity() }
         liveActivity.update(liveActivityState(), force: true)
@@ -275,7 +277,7 @@ final class AppModel {
         if let trip = activeTrip {
             remaining = trip.remainingMi
             if let tracker = tripTracker {
-                arrival = tracker.liveArrivalSoC(estimator: tripEstimator)
+                arrival = tracker.liveArrivalSoC(estimator: tripEstimator, overrides: liveOverrides(for: tracker.input))
                 placeholder = tracker.projection.isPlaceholder
             } else if soc != nil {
                 let est = tripEstimate(distanceMi: trip.remainingMi, cruiseMph: trip.cruiseMph,
@@ -295,6 +297,24 @@ final class AppModel {
     func refreshDrives() async {
         drives = await logger.drives()
         sessionLogs = SessionLog.list(in: SessionLogs.directory)
+    }
+
+    /// Live cabin climate draw from the car (0364 minus battery heater and base load, smoothed ~5 min).
+    /// nil when not streaming or the car hasn't reported 0364: callers fall back to the UA model.
+    var liveHvacKW: Double? {
+        guard isStreaming, let kw = energy.liveCabinKW else { return nil }
+        return kw
+    }
+
+    /// Trip input with live HVAC and pack temp swapped in, for re-projecting the rest of a tracked trip.
+    /// nil = nothing live to add, use the snapshot as is.
+    func liveOverrides(for input: TripInput) -> TripInput? {
+        guard let kw = liveHvacKW else { return nil }
+        var i = input
+        i.hvacKW = kw
+        i.hvacOn = kw >= 0.1
+        if let c = latest[.packTempMinC] { i.batteryTempF = Units.cToF(c) }
+        return i
     }
 
     func tripEstimate(distanceMi: Double, cruiseMph: Double, outsideTempF: Double,

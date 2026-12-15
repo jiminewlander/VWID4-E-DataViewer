@@ -60,6 +60,14 @@ struct TripView: View {
                             Text("Cabin HVAC \(Fmt.num(hvacKW, 1)) kW").font(DS.Typo.body).monospacedDigit()
                         }
                         .tint(Palette.accent)
+                        if let live = model.liveHvacKW {
+                            HStack {
+                                Text("Car now: \(Fmt.num(live, 1)) kW (5 min avg)")
+                                    .font(DS.Typo.caption).foregroundStyle(Palette.tertiary).monospacedDigit()
+                                Spacer()
+                                Button("Use live") { useLiveHvac() }.font(DS.Typo.caption).tint(Palette.accent)
+                            }
+                        }
                         if hvacOn {
                             LabeledSlider(title: "HVAC power", value: $hvacKW, range: 0...6, step: 0.1, unit: "kW", digits: 1)
                         }
@@ -156,6 +164,7 @@ struct TripView: View {
                 outsideF = Units.cToF(c).rounded()
                 seededTemp = true
             }
+            if !seededWeather { useLiveHvac() }
             if !seededWeather { applyWeather() }
         }
         .onChange(of: model.weather) { _, _ in
@@ -213,8 +222,16 @@ struct TripView: View {
             headwindMph = 0
             undirectedWindMph = roadMph.rounded()
         }
-        let kw = CabinClimate().steadyStateKW(outsideC: wx.temperatureC, solarFraction: wx.solarFraction)
-        hvacKW = (kw * 10).rounded() / 10
+        // Live draw from the car beats the UA model whenever it's streaming.
+        let kw = model.liveHvacKW
+            ?? CabinClimate().steadyStateKW(outsideC: wx.temperatureC, solarFraction: wx.solarFraction)
+        hvacKW = min((kw * 10).rounded() / 10, 6)
+        hvacOn = kw >= 0.1
+    }
+
+    private func useLiveHvac() {
+        guard let kw = model.liveHvacKW else { return }
+        hvacKW = min((kw * 10).rounded() / 10, 6)
         hvacOn = kw >= 0.1
     }
 

@@ -29,7 +29,15 @@ public struct EnergyModel: Sendable {
     public private(set) var latest = TelemetrySample(timestamp: .distantPast)
     public private(set) var driveDistanceMi: Double = 0
     public private(set) var driveEnergyKWh: Double = 0
+    /// Cabin climate only (PTC heater + A/C compressor): 0364 minus battery heater and base aux. See `HVACSplit`.
     public private(set) var driveHvacKWh: Double = 0
+    /// HV battery heater energy this drive (DID 1620). nil until the car has reported that DID.
+    public private(set) var driveConditioningKWh: Double?
+    /// Live cabin climate draw, kW, smoothed over `cabinSmoothingSeconds` so the warm-up surge
+    /// (6-7 kW for the first minutes on a cold morning) doesn't dominate a whole-trip projection.
+    /// nil until the car has reported 0364.
+    public private(set) var liveCabinKW: Double?
+    public var cabinSmoothingSeconds: TimeInterval = 300
     /// Lifetime counters behind `history`; only ever grow.
     public private(set) var totalDistanceMi: Double = 0
     public private(set) var totalEnergyKWh: Double = 0
@@ -48,7 +56,13 @@ public struct EnergyModel: Sendable {
     public mutating func ingest(_ partial: TelemetrySample) {
         let merged = latest.merging(partial)
         defer { latest = merged }
-        guard let prev = lastTimestamp else { lastTimestamp = merged.timestamp; return }
+        let split = HVACSplit(merged)
+        if merged[.batteryHeaterA] != nil, driveConditioningKWh == nil { driveConditioningKWh = 0 }
+        guard let prev = lastTimestamp else {
+            lastTimestamp = merged.timestamp
+            if let split, liveCabinKW == nil { liveCabinKW = split.cabinKW }
+            return
+        }
         let dt = merged.timestamp.timeIntervalSince(prev)
         guard dt > 0 else { return }
         lastTimestamp = merged.timestamp
@@ -56,7 +70,12 @@ public struct EnergyModel: Sendable {
 
         let hours = dt / 3600
         if let kw = merged.packPowerKW { driveEnergyKWh += kw * hours; totalEnergyKWh += kw * hours }
-        if let hv = merged[.hvacPowerKW] { driveHvacKWh += hv * hours }
+        if let split {
+            driveHvacKWh += split.cabinKW * hours
+            if driveConditioningKWh != nil { driveConditioningKWh! += split.batteryHeaterKW * hours }
+            let a = 1 - exp(-dt / max(cabinSmoothingSeconds, 1))
+            liveCabinKW = liveCabinKW.map { $0 + a * (split.cabinKW - $0) } ?? split.cabinKW
+        }
         if let kph = merged[.speedKph] {
             let d = kph / Units.kmPerMile * hours
             driveDistanceMi += d
@@ -75,6 +94,7 @@ public struct EnergyModel: Sendable {
     /// Starts a new drive. The rolling history (and so the 10/30/100 mi averages) carries over.
     public mutating func resetDrive() {
         driveDistanceMi = 0; driveEnergyKWh = 0; driveHvacKWh = 0
+        driveConditioningKWh = driveConditioningKWh.map { _ in 0 }
         lastTimestamp = nil
     }
 
@@ -167,6 +187,35 @@ public struct EnergyModel: Sendable {
     public func projectedRangeMi(windowMi: Double = 30) -> Double? {
         guard let kwh = remainingKWh, let whmi = rollingWhPerMi(miles: windowMi) ?? driveWhPerMi, whmi > 50 else { return nil }
         return kwh * 1000 / whmi
+    }
+}
+
+/// Splits the HV auxiliary power DID (0364) into what it's spent on.
+/// Car-verified 2026-12-15 (heater-on drive, 26F): 0364 = cabin PTC/compressor + battery heater + ~0.2 kW base
+/// (DC-DC/12 V, pumps). Least-squares fit over the drive: 0364 = 0.098*0801raw + 0.336*1620A + 0.18 kW, R^2 0.99.
+/// Uses 0364 as the single source of truth and subtracts the battery heater (1620 A x pack V) and the base load,
+/// so cabin + heater + base always add back up to 0364.
+public struct HVACSplit: Sendable, Equatable {
+    /// Heater-off baseline seen on 2026-12-14 (0364 avg 0.24 kW, 0360 x V 0.27 kW) and in the fit's intercept.
+    public static let defaultBaseKW = 0.2
+    /// Used for the battery heater's kW when pack voltage hasn't arrived yet.
+    public static let nominalPackV = 360.0
+
+    public var totalKW: Double
+    public var cabinKW: Double
+    public var batteryHeaterKW: Double
+    public var baseKW: Double
+
+    public init?(_ s: TelemetrySample, baseKW: Double = HVACSplit.defaultBaseKW) {
+        guard let total = s[.hvacPowerKW], total.isFinite else { return nil }
+        let t = max(total, 0)
+        let base = min(max(baseKW, 0), t)
+        let heaterRaw = max(s[.batteryHeaterA] ?? 0, 0) * (s[.packVoltage] ?? Self.nominalPackV) / 1000
+        let heater = min(heaterRaw, t - base)
+        self.totalKW = t
+        self.baseKW = base
+        self.batteryHeaterKW = heater
+        self.cabinKW = max(t - base - heater, 0)
     }
 }
 

@@ -173,9 +173,68 @@ final class EnergyModelTests: XCTestCase {
         m.ingest(TelemetrySample(timestamp: t0.addingTimeInterval(60), values: v))
         XCTAssertEqual(m.driveDistanceMi, 0)
     }
+
+    // Values from the 2026-12-15 heater-on car log: 0364 6.8 kW with the battery heater at 3.5 A, 370 V.
+    func testHVACSplitAddsBackUpToTotal() {
+        let s = TelemetrySample(values: [.hvacPowerKW: 6.8, .batteryHeaterA: 3.5, .packVoltage: 370])
+        let h = HVACSplit(s)!
+        XCTAssertEqual(h.batteryHeaterKW, 1.295, accuracy: 1e-9)
+        XCTAssertEqual(h.baseKW, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(h.cabinKW, 6.8 - 1.295 - 0.2, accuracy: 1e-9)
+        XCTAssertEqual(h.cabinKW + h.batteryHeaterKW + h.baseKW, h.totalKW, accuracy: 1e-9)
+    }
+
+    func testHVACSplitHeaterOffAndClamps() {
+        // Heater off, 0364 at its 0.2 kW floor: nothing for the cabin.
+        XCTAssertEqual(HVACSplit(TelemetrySample(values: [.hvacPowerKW: 0.2]))!.cabinKW, 0, accuracy: 1e-9)
+        // Battery heater reading bigger than the total (sample skew) never goes negative.
+        let h = HVACSplit(TelemetrySample(values: [.hvacPowerKW: 1.0, .batteryHeaterA: 10, .packVoltage: 370]))!
+        XCTAssertEqual(h.cabinKW, 0, accuracy: 1e-9)
+        XCTAssertEqual(h.batteryHeaterKW, 0.8, accuracy: 1e-9)
+        XCTAssertNil(HVACSplit(TelemetrySample(values: [.packVoltage: 370])))
+    }
+
+    func testCabinAndConditioningIntegrateAndLiveCabinSmooths() {
+        var m = EnergyModel()
+        let t0 = Date(timeIntervalSince1970: 0)
+        // 10 min warm-up at 6.8 kW total with the battery heater on, then 50 min at 2.0 kW total, heater off.
+        for i in 0...3600 {
+            let warm = i < 600
+            m.ingest(TelemetrySample(timestamp: t0.addingTimeInterval(Double(i)),
+                                     values: [.speedKph: 50, .packVoltage: 370, .packCurrent: 20,
+                                              .hvacPowerKW: warm ? 6.8 : 2.0, .batteryHeaterA: warm ? 3.5 : 0]))
+        }
+        let warmCabin = 6.8 - 1.295 - 0.2, steadyCabin = 2.0 - 0.2
+        XCTAssertEqual(m.driveHvacKWh, warmCabin / 6 + steadyCabin * 5 / 6, accuracy: 0.01)
+        XCTAssertEqual(m.driveConditioningKWh!, 1.295 / 6, accuracy: 0.01)
+        // 50 min after the surge (10 time constants) the smoothed value has settled on the steady draw.
+        XCTAssertEqual(m.liveCabinKW!, steadyCabin, accuracy: 0.01)
+    }
+
+    func testNoBatteryHeaterDIDMeansNoConditioningSignal() {
+        var m = EnergyModel()
+        let t0 = Date(timeIntervalSince1970: 0)
+        for i in 0...10 {
+            m.ingest(TelemetrySample(timestamp: t0.addingTimeInterval(Double(i)), values: [.hvacPowerKW: 2.3]))
+        }
+        XCTAssertNil(m.driveConditioningKWh)
+        XCTAssertEqual(m.liveCabinKW!, 2.1, accuracy: 1e-9)
+    }
 }
 
 final class TripEstimatorTests: XCTestCase {
+    func testColdPackPenaltyMatchesCarFitAndCaps() {
+        let est = PhysicsTripEstimator()
+        func coldShare(_ packF: Double) -> Double {
+            let e = est.estimate(TripInput(distanceMi: 10, cruiseMph: 30, outsideTempF: packF, headwindMph: 0,
+                                           hvacKW: 0, hvacOn: false, startSoCPercent: 80, batteryTempF: packF))
+            return e.kWh(.coldBattery) / e.kWh(.driving)
+        }
+        XCTAssertEqual(coldShare(Units.cToF(8)), 0, accuracy: 1e-9)       // at/above ref: no penalty
+        XCTAssertEqual(coldShare(Units.cToF(1.5)), 0.117, accuracy: 0.002) // Dec 15 pack ~1.5C: ~+12%
+        XCTAssertEqual(coldShare(Units.cToF(-30)), 0.35, accuracy: 1e-9)   // capped
+    }
+
     func testPlaceholderMatchesMockupBallpark() {
         let e = PlaceholderTripEstimator().estimate(TripInput(
             distanceMi: 98, cruiseMph: 65, outsideTempF: 34, headwindMph: 8,

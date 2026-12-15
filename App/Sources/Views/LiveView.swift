@@ -47,7 +47,7 @@ struct LiveView: View {
                            detail: s[.packCurrent].map { Fmt.num($0) + " A" })
                     Metric(title: "Pack temp", value: Fmt.tempF(fromC: s[.packTempMaxC]),
                            detail: "min \(Fmt.tempF(fromC: s[.packTempMinC]))")
-                    Metric(title: "Climate", value: s[.hvacPowerKW].map { Fmt.num($0, 1) } ?? Fmt.dash, unit: "kW",
+                    Metric(title: "Climate", value: HVACSplit(s).map { Fmt.num($0.cabinKW, 1) } ?? Fmt.dash, unit: "kW",
                            detail: hvacWhPerMi(e).map { "\(Fmt.num($0)) Wh/mi" })
                     Metric(title: "Outside", value: Fmt.tempF(fromC: s[.outsideTempC]),
                            detail: "car sensor")
