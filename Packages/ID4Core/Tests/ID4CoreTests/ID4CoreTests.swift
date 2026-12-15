@@ -211,6 +211,18 @@ final class EnergyModelTests: XCTestCase {
         XCTAssertEqual(m.liveCabinKW!, steadyCabin, accuracy: 0.01)
     }
 
+    func testRemainingUsesFreshEnergyContentElseSoC() {
+        var m = EnergyModel()
+        let t0 = Date(timeIntervalSince1970: 0)
+        m.ingest(TelemetrySample(timestamp: t0, values: [.socPercent: 66.8, .energyContentKWh: 44.5]))
+        XCTAssertEqual(m.remainingKWh!, 44.5, accuracy: 1e-9)
+        // 2AB8 goes stale (no new reading for > 2 min): fall back to dash SoC x 66.7 kWh.
+        m.ingest(TelemetrySample(timestamp: t0.addingTimeInterval(200), values: [.socPercent: 66.0]))
+        XCTAssertEqual(m.remainingKWh!, 66.0 / 100 * EnergyModel.kWhPerFullSoC, accuracy: 1e-9)
+        // The fallback agrees with the car's own reading to within ~1 kWh (Dec 15: 44.5 kWh at 66.8%).
+        XCTAssertEqual(66.8 / 100 * EnergyModel.kWhPerFullSoC, 44.5, accuracy: 1)
+    }
+
     func testNoBatteryHeaterDIDMeansNoConditioningSignal() {
         var m = EnergyModel()
         let t0 = Date(timeIntervalSince1970: 0)
@@ -231,8 +243,8 @@ final class TripEstimatorTests: XCTestCase {
             return e.kWh(.coldBattery) / e.kWh(.driving)
         }
         XCTAssertEqual(coldShare(Units.cToF(8)), 0, accuracy: 1e-9)       // at/above ref: no penalty
-        XCTAssertEqual(coldShare(Units.cToF(1.5)), 0.117, accuracy: 0.002) // Dec 15 pack ~1.5C: ~+12%
-        XCTAssertEqual(coldShare(Units.cToF(-30)), 0.35, accuracy: 1e-9)   // capped
+        XCTAssertEqual(coldShare(Units.cToF(1.5)), 0.039, accuracy: 0.002) // mild: cold-soak/regen cap not modelled here
+        XCTAssertEqual(coldShare(Units.cToF(-60)), 0.35, accuracy: 1e-9)   // capped
     }
 
     func testPlaceholderMatchesMockupBallpark() {

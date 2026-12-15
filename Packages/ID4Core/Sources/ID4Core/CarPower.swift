@@ -77,8 +77,8 @@ public struct WakeWatch: Sendable {
 }
 
 /// 12 V over-voltage alert: above `threshold` continuously for `sustain`, cleared below `clearBelow`.
-/// Note: AGM temperature compensation already pushed 465D to 15.45 V at -2 C, so a very cold morning
-/// may trip this legitimately. Watch it before treating it as a fault.
+/// Feed it ATRV (the CX's reading at the OBD pin). 465D reads ~0.9 V above ATRV (15.33 vs 14.4-14.5 V on
+/// the same 2026-12-15 drive), so it is a DC-DC setpoint/offset, not the battery, and would false-alarm.
 public struct OverVoltageWatch: Sendable {
     public static let threshold = 15.5
     public static let clearBelow = 15.3

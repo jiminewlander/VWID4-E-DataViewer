@@ -37,11 +37,8 @@ struct DeviceView: View {
                 if !model.useMock {
                     Section {
                         row("Car", model.stats.carAsleep ? "Off · polling paused" : (model.isStreaming ? "Awake" : Fmt.dash))
-                        row("DC-DC (465D)", volts(model.latest[.lowVoltageBattery]))
-                        row("CX at OBD pin (ATRV)", volts(model.stats.adapterVoltage))
-                        if let a = model.latest[.lowVoltageBattery], let b = model.stats.adapterVoltage, !model.stats.carAsleep {
-                            row("Difference", String(format: "%+.2f V", a - b))
-                        }
+                        row("12 V (CX at OBD pin)", volts(model.stats.adapterVoltage))
+                        row("DC-DC 465D (reads ~0.9 V high)", volts(model.latest[.lowVoltageBattery]))
                         if let alert = model.voltageAlert {
                             Label(alert, systemImage: "bolt.trianglebadge.exclamationmark")
                                 .font(DS.Typo.caption).foregroundStyle(Palette.warn)
