@@ -34,6 +34,25 @@ struct DeviceView: View {
                     Button("Reconnect") { Task { await model.reconnect() } }
                 }
 
+                if !model.useMock {
+                    Section {
+                        row("Car", model.stats.carAsleep ? "Off · polling paused" : (model.isStreaming ? "Awake" : Fmt.dash))
+                        row("DC-DC (465D)", volts(model.latest[.lowVoltageBattery]))
+                        row("CX at OBD pin (ATRV)", volts(model.stats.adapterVoltage))
+                        if let a = model.latest[.lowVoltageBattery], let b = model.stats.adapterVoltage, !model.stats.carAsleep {
+                            row("Difference", String(format: "%+.2f V", a - b))
+                        }
+                        if let alert = model.voltageAlert {
+                            Label(alert, systemImage: "bolt.trianglebadge.exclamationmark")
+                                .font(DS.Typo.caption).foregroundStyle(Palette.warn)
+                        }
+                    } header: {
+                        Text("12 V battery")
+                    } footer: {
+                        Text("Two independent readings: the DC-DC converter's own report and the adapter's voltmeter. A gap over ~0.3 V means one is off. Alert if either stays above 15.5 V for 2 min (cold AGM charging already reached 15.45 V at 28°F). While the car is off, only the adapter is asked (every 30 s, then every 5 min), so no modules are woken.")
+                    }
+                }
+
                 Section {
                     ForEach(model.catalog.pids) { pid in
                         pidRow(pid, status: model.stats.pidStatus[pid.id])
@@ -83,6 +102,12 @@ struct DeviceView: View {
 
                 Section("Logging") {
                     Toggle("Log drives locally (CSV)", isOn: $model.loggingEnabled)
+                    if let url = model.driveHistoryURL {
+                        ShareLink(item: url) {
+                            Label("Export drive history (CSV, \(model.finishedDrives.count + (model.currentDrive == nil ? 0 : 1)) drives)",
+                                  systemImage: "square.and.arrow.up")
+                        }
+                    }
                     ForEach(model.drives) { d in
                         ShareLink(item: d.url) {
                             HStack {
@@ -142,6 +167,8 @@ struct DeviceView: View {
             }
         }
     }
+
+    private func volts(_ v: Double?) -> String { v.map { String(format: "%.2f V", $0) } ?? Fmt.dash }
 
     private func row(_ k: String, _ v: String) -> some View {
         HStack {

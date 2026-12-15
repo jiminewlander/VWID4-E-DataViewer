@@ -340,7 +340,9 @@ final class CatalogV2Tests: XCTestCase {
     func testResponseCountsOnlyWhereReplyLengthIsKnown() throws {
         let c = try PIDCatalog.bundledMEB()
         XCTAssertEqual(c.pids.first { $0.did == "1E3D" }?.responses, 2)   // 8-byte payload = 2 CAN frames
-        XCTAssertNil(c.pids.first { $0.did == "0800" }?.responses)        // multi-frame, length unknown
+        // Dec 15 log: 0800 = 3 frames, 0801/2AB8 = 2, the rest single-frame
+        let expected = ["0800": 3, "0801": 2, "2AB8": 2, "2613": 1, "2AB2": 1, "0360": 1, "1E33": 1, "1E34": 1, "1620": 1]
+        for (did, n) in expected { XCTAssertEqual(c.pids.first { $0.did == did }?.responses, n, did) }
         XCTAssertEqual(Set(c.pids.map(\.id)).count, c.pids.count, "duplicate ecu-did ids")
     }
 
@@ -364,5 +366,141 @@ final class SessionLogTests: XCTestCase {
         XCTAssertTrue(text.contains(" TX 221E3B"))
         XCTAssertTrue(text.contains(" RX 221E3B\\r621E3B05F4\\r"))
         XCTAssertEqual(SessionLog.list(in: dir).count, 1)
+    }
+}
+
+final class PollBlockTests: XCTestCase {
+    func pid(_ ecu: String, _ did: String, _ hz: Double) -> PIDDefinition {
+        PIDDefinition(field: .packVoltage, ecu: ecu, did: did, decoder: DIDDecoder(length: 1),
+                      pollHz: hz, verified: false, enabled: true, source: "test", notes: nil)
+    }
+
+    func testBundledCatalogBlocksOnly11Bit() throws {
+        let b = PollScheduler.protocolBlocks(try PIDCatalog.bundledMEB())
+        XCTAssertEqual(Set(b.keys), ["climate", "akku"])
+    }
+
+    func testClimaAndAkkuReadInOneVisit() {
+        let blocks = ["climate": "can11", "akku": "can11"]
+        var s = PollScheduler(pids: [pid("bms", "1E3B", 4), pid("climate", "2609", 1.0 / 30),
+                                     pid("akku", "2AB8", 1.0 / 30), pid("akku", "2AB2", 1.0 / 300)],
+                              blocks: blocks)
+        let t0 = Date(timeIntervalSince1970: 0)
+        // First pass: everything unpolled. Drain until the 11-bit block shows up; it must carry both ECUs.
+        var t = t0
+        var sawBlock = false
+        for _ in 0..<4 {
+            guard let b = s.nextBatch(now: t, currentECU: nil) else { break }
+            if b.pids.contains(where: { $0.ecu == "climate" || $0.ecu == "akku" }) {
+                XCTAssertEqual(Set(b.pids.map(\.ecu)), ["climate", "akku"])
+                // ECU reads stay contiguous: no climate after akku started
+                let ecus = b.pids.map(\.ecu)
+                XCTAssertEqual(ecus.first, b.ecu)
+                XCTAssertEqual(zip(ecus, ecus.dropFirst()).filter { $0 != $1 }.count, 1)
+                sawBlock = true
+            }
+            b.pids.forEach { s.markPolled($0, at: t) }
+            t = t.addingTimeInterval(0.01)
+        }
+        XCTAssertTrue(sawBlock)
+        // 31 s later only 2609 is strictly due on climate, but 2AB8 (due too) and nothing else rides along.
+        let later = t0.addingTimeInterval(31)
+        var b: (ecu: String, pids: [PIDDefinition])?
+        repeat {
+            b = s.nextBatch(now: later, currentECU: "bms")
+            if let x = b, x.ecu == "bms" { x.pids.forEach { s.markPolled($0, at: later) } } else { break }
+        } while true
+        let dids = Set(b?.pids.map(\.did) ?? [])
+        XCTAssertTrue(dids.isSuperset(of: ["2609", "2AB8"]))
+        XCTAssertFalse(dids.contains("2AB2"), "2AB2 is only 10% of the way to due")
+    }
+
+    func testHalfDueBlockMateRidesAlong() {
+        let blocks = ["climate": "can11", "akku": "can11"]
+        var s = PollScheduler(pids: [pid("climate", "2609", 1.0 / 30), pid("akku", "2AB8", 1.0 / 30)], blocks: blocks)
+        let t0 = Date(timeIntervalSince1970: 0)
+        s.markPolled(s.pids[0], at: t0)
+        s.markPolled(s.pids[1], at: t0.addingTimeInterval(10))
+        let b = s.nextBatch(now: t0.addingTimeInterval(30), currentECU: nil)!
+        XCTAssertEqual(b.ecu, "climate")
+        XCTAssertEqual(b.pids.map(\.did), ["2609", "2AB8"])   // 2AB8 is 20 of 30 s along
+    }
+}
+
+final class CarPowerTests: XCTestCase {
+    func testParseATRV() {
+        XCTAssertEqual(CarPower.parseATRV("ATRV\r14.2V\r\r"), 14.2)
+        XCTAssertEqual(CarPower.parseATRV("12.6V"), 12.6)
+        XCTAssertNil(CarPower.parseATRV("ATRV\r?\r"))
+        XCTAssertNil(CarPower.parseATRV(""))
+    }
+
+    func testSleepNeedsStreakAcrossTwoECUs() {
+        var w = BusSleepWatch()
+        for _ in 0..<10 { XCTAssertFalse(w.record(.silent, ecu: "climate")) }   // one module napping
+        XCTAssertTrue(w.record(.silent, ecu: "bms"))
+        w.reset()
+        for i in 0..<5 { w.record(.silent, ecu: i % 2 == 0 ? "bms" : "gateway") }
+        w.record(.answered, ecu: "bms")                                         // NRC = awake
+        XCTAssertEqual(w.silentStreak, 0)
+        XCTAssertFalse(w.isAsleep)
+    }
+
+    func testOutcomeClassification() {
+        XCTAssertEqual(BusSleepWatch.outcome(for: ELMError.noData), .silent)
+        XCTAssertEqual(BusSleepWatch.outcome(for: ELMError.timeout), .silent)
+        XCTAssertEqual(BusSleepWatch.outcome(for: ELMError.adapterError("CAN ERROR")), .silent)
+        XCTAssertEqual(BusSleepWatch.outcome(for: ELMError.negativeResponse(service: 0x22, nrc: 0x31)), .answered)
+    }
+
+    func testWakeIgnoresShutdownDecayButCatchesDCDC() {
+        var w = WakeWatch(startingAt: 14.4)          // just shut down, DC-DC tail
+        for v in [14.3, 14.0, 13.6, 13.1, 12.8] { XCTAssertFalse(w.shouldWake(v), "\(v)") }
+        XCTAssertFalse(w.shouldWake(13.1))           // +0.3, not enough
+        XCTAssertTrue(w.shouldWake(14.1))            // DC-DC on
+        var parked = WakeWatch(startingAt: 12.7)
+        XCTAssertFalse(parked.shouldWake(13.0))      // rise but below DC-DC level
+        XCTAssertTrue(parked.shouldWake(13.9))
+    }
+
+    func testOverVoltageNeedsSustain() {
+        var o = OverVoltageWatch()
+        let t0 = Date(timeIntervalSince1970: 0)
+        XCTAssertFalse(o.update(15.6, at: t0))
+        XCTAssertFalse(o.update(15.6, at: t0.addingTimeInterval(60)))
+        XCTAssertFalse(o.update(15.45, at: t0.addingTimeInterval(70)))   // dip resets the timer
+        XCTAssertFalse(o.update(15.6, at: t0.addingTimeInterval(80)))
+        XCTAssertTrue(o.update(15.7, at: t0.addingTimeInterval(200)))
+        XCTAssertTrue(o.update(15.4, at: t0.addingTimeInterval(210)))    // hysteresis
+        XCTAssertFalse(o.update(15.2, at: t0.addingTimeInterval(220)))
+    }
+
+    func testGPSLogLineAndSample() {
+        let f = GPSFix(timestamp: Date(timeIntervalSince1970: 0), latitude: 35.08412, longitude: -106.6504,
+                       altitudeM: 1619.44, horizontalAccuracyM: 4.8, verticalAccuracyM: 3.2,
+                       speedKph: nil, courseDeg: 270)
+        XCTAssertEqual(f.logLine, "lat=35.084120 lon=-106.650400 alt=1619.4 vacc=3.2 hacc=4.8 spd=- crs=270")
+        XCTAssertEqual(f.sample[.gpsAltitudeM], 1619.44)
+        XCTAssertNil(f.sample[.gpsSpeedKph])
+    }
+}
+
+final class DriveHistoryCSVTests: XCTestCase {
+    func testDocumentOldestFirstWithCurrent() {
+        var book = DriveBook()
+        var a = DriveSummary(start: Date(timeIntervalSince1970: 0))
+        a.end = a.start.addingTimeInterval(1200); a.distanceMi = 6.4; a.energyKWh = 2.26; a.hvacKWh = 1.21
+        a.minOutsideTempC = -4; a.maxOutsideTempC = -2; a.startSoC = 70.8
+        var b = DriveSummary(start: Date(timeIntervalSince1970: 86_400)); b.distanceMi = 5
+        book.drives = [b, a]                       // newest first in the book
+        var c = DriveSummary(start: Date(timeIntervalSince1970: 200_000)); c.distanceMi = 1
+        book.current = c
+        let lines = DriveHistoryCSV.document(book).split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.count, 4)
+        let cols = DriveHistoryCSV.header.split(separator: ",").count
+        for l in lines { XCTAssertEqual(l.split(separator: ",", omittingEmptySubsequences: false).count, cols) }
+        XCTAssertTrue(lines[1].hasPrefix("1970-01-01T00:00:00Z,"))
+        XCTAssertTrue(lines[1].contains(",20.0,6.40,2.260,353,1.210,70.8,,,,24.8,28.4,0"))
+        XCTAssertTrue(lines[3].hasSuffix(",1"))
     }
 }

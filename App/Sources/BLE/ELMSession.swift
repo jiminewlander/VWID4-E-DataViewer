@@ -56,6 +56,12 @@ actor ELMSession {
         adapterState = plan.state
     }
 
+    /// The adapter's own 12 V reading at the OBD pin. Never touches the CAN bus, so it is safe while the
+    /// car sleeps. nil if the adapter doesn't support ATRV.
+    func batteryVoltage() async throws -> Double? {
+        CarPower.parseATRV(try await transport.send("ATRV"))
+    }
+
     /// Returns the decoded value and the raw reply (for the session log).
     func read(_ pid: PIDDefinition) async throws -> (value: Double, raw: String) {
         try await select(ecuKey: pid.ecu)

@@ -18,6 +18,7 @@ public final class SessionLog: @unchecked Sendable {
         case ok = "OK"           // decoded value
         case err = "ERR"         // per-DID error
         case info = "INFO"
+        case gps = "GPS"         // phone location fix (lat/lon/alt/speed)
     }
 
     public struct File: Identifiable, Hashable, Sendable {

@@ -4,10 +4,20 @@ import Foundation
 /// Budget reality over BLE + ISO-TP: ~15-25 req/s total, so keep 4 Hz items few.
 public struct PollScheduler: Sendable {
     public let pids: [PIDDefinition]
+    /// ECU key -> block name. ECUs in one block are read back to back, and anything in the block that is
+    /// at least half-way to due rides along. Used for the 11-bit Clima/AKKU ECUs: each visit costs a full
+    /// ATSP6 -> ATSP7 re-select (Dec 14 log: ~236 switches, ~33% of bus time), so make one visit do it all.
+    public let blocks: [String: String]
     private var lastPolled: [String: Date] = [:]
 
-    public init(pids: [PIDDefinition]) {
+    public init(pids: [PIDDefinition], blocks: [String: String] = [:]) {
         self.pids = pids.filter { $0.enabled && $0.pollHz > 0 }
+        self.blocks = blocks
+    }
+
+    /// One block for every ECU that needs a protocol switch away from the default (29-bit) protocol.
+    public static func protocolBlocks(_ catalog: PIDCatalog) -> [String: String] {
+        catalog.ecus.filter { $0.value.proto == .can11bit500 }.mapValues { _ in "can11" }
     }
 
     private func overdue(_ p: PIDDefinition, now: Date) -> TimeInterval {
@@ -15,7 +25,7 @@ public struct PollScheduler: Sendable {
         return now.timeIntervalSince(last) - 1 / p.pollHz
     }
 
-    /// Due PIDs on the ECU with the most overdue item. Empty when nothing is due.
+    /// Due PIDs on the ECU with the most overdue item (plus its block, if any). Empty when nothing is due.
     public func nextBatch(now: Date, currentECU: String?) -> (ecu: String, pids: [PIDDefinition])? {
         let due = pids.filter { overdue($0, now: now) >= 0 }
         guard !due.isEmpty else { return nil }
@@ -25,10 +35,24 @@ public struct PollScheduler: Sendable {
         if let cur = currentECU, cur != worst.ecu, worstOverdue.isFinite {
             let here = due.filter { $0.ecu == cur }
             if let best = here.map({ overdue($0, now: now) }).max(), worstOverdue - best < 0.5 {
-                return (cur, here)
+                return (cur, withBlock(here, ecu: cur, now: now))
             }
         }
-        return (worst.ecu, due.filter { $0.ecu == worst.ecu })
+        return (worst.ecu, withBlock(due.filter { $0.ecu == worst.ecu }, ecu: worst.ecu, now: now))
+    }
+
+    /// Adds block mates that are at least half-way to due, ordered so each ECU's reads stay together
+    /// and the chosen ECU goes first.
+    private func withBlock(_ batch: [PIDDefinition], ecu: String, now: Date) -> [PIDDefinition] {
+        guard let block = blocks[ecu] else { return batch }
+        let ids = Set(batch.map(\.id))
+        let extra = pids.filter { p in
+            !ids.contains(p.id) && blocks[p.ecu] == block && overdue(p, now: now) >= -0.5 / p.pollHz
+        }
+        let all = batch + extra
+        var order: [String] = [ecu]
+        for p in all where !order.contains(p.ecu) { order.append(p.ecu) }
+        return order.flatMap { e in all.filter { $0.ecu == e } }
     }
 
     public mutating func markPolled(_ pid: PIDDefinition, at date: Date) {

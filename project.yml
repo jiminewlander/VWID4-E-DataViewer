@@ -26,10 +26,10 @@ targets:
       properties:
         CFBundleDisplayName: ID.4 Energy
         UILaunchScreen: {}
-        UIBackgroundModes: [bluetooth-central]
+        UIBackgroundModes: [bluetooth-central, location]   # location: drive GPS altitude while the app is backgrounded
         NSSupportsLiveActivities: true
         NSBluetoothAlwaysUsageDescription: "Connects to your OBDLink CX to read live battery and energy data from the car."
-        NSLocationWhenInUseUsageDescription: "Looks up local temperature, wind and air pressure for trip energy estimates. City-level accuracy only."
+        NSLocationWhenInUseUsageDescription: "Looks up local weather for trip estimates, and logs position and altitude during drives so climbs can be measured. Stays on this iPhone."
         UIFileSharingEnabled: true          # drive CSVs visible in Files app
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
