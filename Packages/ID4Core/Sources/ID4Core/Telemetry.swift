@@ -30,6 +30,9 @@ public enum TelemetryField: String, Codable, CaseIterable, Sendable {
     case longitude
     case gpsAltitudeM
     case gpsSpeedKph
+    // Catalog v6 (charging). Appended at the end so existing CSV column positions don't move
+    case carMode               // BMS 7448: 0 standby, 1 driving, 4 AC charging, 6 DC charging (evDash; unverified)
+    case cumulativeChargedKWh  // BMS 1E32 lifetime charged energy, kWh (evDash decode; unverified)
 }
 
 /// One merged snapshot. Fields are optional because each DID polls at its own rate.

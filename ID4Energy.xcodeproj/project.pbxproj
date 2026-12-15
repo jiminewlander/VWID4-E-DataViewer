@@ -18,6 +18,7 @@
 		2B14761871BC722401ADB23E /* DeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9671FD0D7DFFE12C5D4F67A7 /* DeviceView.swift */; };
 		3317E0AD7C3F8199CDD7C91D /* ID4Core in Frameworks */ = {isa = PBXBuildFile; productRef = 6FE18A913B3AD211CD7681AC /* ID4Core */; };
 		393DB78C51D28298B5198A80 /* LiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E921447353F35B4EEB1E54F /* LiveActivityController.swift */; };
+		6C422E55D22DA6F3CAAD6B23 /* ChargeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D827597E9903EA8007B77D6 /* ChargeView.swift */; };
 		7BD39931DFEE6E06330F24C5 /* LiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7914B874B66C62D2FBFA54B9 /* LiveView.swift */; };
 		96C2B2D24A0404E11799D558 /* TripEnergyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B970406F1965360C6AB00E9 /* TripEnergyView.swift */; };
 		B40393E797DC65A888D4B24D /* ID4WidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B5CE5AA2075C97021AB916F /* ID4WidgetsBundle.swift */; };
@@ -55,6 +56,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		1D827597E9903EA8007B77D6 /* ChargeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChargeView.swift; sourceTree = "<group>"; };
 		32FD236DD9376FDCA15CC308 /* OBDVehicleDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OBDVehicleDataSource.swift; sourceTree = "<group>"; };
 		3B970406F1965360C6AB00E9 /* TripEnergyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripEnergyView.swift; sourceTree = "<group>"; };
 		406B95A3C1EACB80C16C5187 /* ID4Widgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ID4Widgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -92,6 +94,7 @@
 		077B9467757E77F75DD37E62 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				1D827597E9903EA8007B77D6 /* ChargeView.swift */,
 				9671FD0D7DFFE12C5D4F67A7 /* DeviceView.swift */,
 				E82594A564942BFA933EE158 /* EnergyView.swift */,
 				7914B874B66C62D2FBFA54B9 /* LiveView.swift */,
@@ -298,6 +301,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				FC27E35F112797ED123CB49D /* AppModel.swift in Sources */,
+				6C422E55D22DA6F3CAAD6B23 /* ChargeView.swift in Sources */,
 				B4C457D8162BBB9FFA0CD878 /* DesignTokens.swift in Sources */,
 				2B14761871BC722401ADB23E /* DeviceView.swift in Sources */,
 				0D735C8C61EDF2D58B5F9418 /* DriveActivityAttributes.swift in Sources */,

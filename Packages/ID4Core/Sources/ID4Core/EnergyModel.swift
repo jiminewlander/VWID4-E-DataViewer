@@ -63,7 +63,9 @@ public struct EnergyModel: Sendable {
         self.usableKWh = usableKWh
     }
 
-    public mutating func ingest(_ partial: TelemetrySample) {
+    /// `integrate: false` (charge session in progress) updates the live values only: charge energy must not land
+    /// in the drive counters or the rolling Wh/mi history (a 10 kWh overnight charge would wreck the averages).
+    public mutating func ingest(_ partial: TelemetrySample, integrate: Bool = true) {
         let merged = latest.merging(partial)
         defer { latest = merged }
         if partial[.energyContentKWh] != nil { energyContentAt = partial.timestamp }
@@ -77,7 +79,7 @@ public struct EnergyModel: Sendable {
         let dt = merged.timestamp.timeIntervalSince(prev)
         guard dt > 0 else { return }
         lastTimestamp = merged.timestamp
-        guard dt <= maxGap else { return }
+        guard dt <= maxGap, integrate else { return }
 
         let hours = dt / 3600
         if let kw = merged.packPowerKW { driveEnergyKWh += kw * hours; totalEnergyKWh += kw * hours }

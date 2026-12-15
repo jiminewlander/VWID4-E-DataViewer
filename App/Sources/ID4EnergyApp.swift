@@ -17,7 +17,7 @@ struct ID4EnergyApp: App {
     }
 }
 
-enum AppTab: String, CaseIterable { case live, energy, trip, device }
+enum AppTab: String, CaseIterable { case live, energy, charge, trip, device }
 
 struct RootView: View {
     /// `-startTab energy` at launch picks the first tab (CI screenshots); otherwise Live.
@@ -29,6 +29,8 @@ struct RootView: View {
                 .tabItem { Label("Live", systemImage: "gauge.with.dots.needle.67percent") }
             EnergyView().tag(AppTab.energy)
                 .tabItem { Label("Energy", systemImage: "chart.xyaxis.line") }
+            ChargeView().tag(AppTab.charge)
+                .tabItem { Label("Charge", systemImage: "bolt.car") }
             TripView().tag(AppTab.trip)
                 .tabItem { Label("Trip", systemImage: "map") }
             DeviceView().tag(AppTab.device)

@@ -25,7 +25,8 @@ struct LiveView: View {
 
                 // Hero: the one big number.
                 VStack(alignment: .leading, spacing: DS.Space.s) {
-                    Text((kw ?? 0) < 0 ? "Regen" : "Power").dsLabel()
+                    Text(model.activeCharge != nil ? ((kw ?? 0) < 0 ? "Charging" : "Parked · from pack")
+                         : (kw ?? 0) < 0 ? "Regen" : "Power").dsLabel()
                     Numeral(value: Fmt.kw(kw, signed: true), unit: "kW", font: DS.Typo.hero,
                             color: (kw ?? 0) < 0 ? Palette.regen : Palette.consume)
                     PowerBar(kw: kw ?? 0)
