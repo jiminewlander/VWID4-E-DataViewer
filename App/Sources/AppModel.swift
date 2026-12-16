@@ -17,6 +17,14 @@ final class AppModel {
     var liveActivityAutoStart: Bool {
         didSet { UserDefaults.standard.set(liveActivityAutoStart, forKey: "liveActivityAutoStart") }
     }
+    /// Push live data to ABRP (opt-in). Needs a user token (Keychain) and a developer API key.
+    var abrpEnabled: Bool {
+        didSet { UserDefaults.standard.set(abrpEnabled, forKey: "abrpEnabled"); abrpSettingsChanged() }
+    }
+    /// Optional ABRP vehicle typecode. Empty = ABRP uses the car picked in the token's profile.
+    var abrpCarModel: String {
+        didSet { UserDefaults.standard.set(abrpCarModel, forKey: "abrpCarModel") }
+    }
     /// kWh per 100% dash SoC (car-measured 66.7, see EnergyModel.kWhPerFullSoC). Range uses live 2AB8 when fresh.
     var usableKWh: Double = EnergyModel.kWhPerFullSoC
     /// Used for ISA pressure when there's no forecast and no GPS altitude: Albuquerque ~1,620 m.
@@ -82,17 +90,42 @@ final class AppModel {
     private(set) var liveActivityError: String?
     private var isForeground = true
 
+    // MARK: ABRP live data (token + key override in Keychain; never logged)
+    private(set) var abrpStatus = ABRPStatus()
+    private(set) var abrpHasToken = false
+    private(set) var abrpKeySource: ABRPKeySource = .missing
+    enum ABRPKeySource { case build, override, missing }
+    private let abrp = ABRPUploader()
+    private let keychain = KeychainStore(service: "com.jiminewlander.id4energy.abrp")
+    private var abrpCadence = ABRPCadence()
+    private static let abrpTokenAccount = "userToken"
+    private static let abrpKeyAccount = "apiKeyOverride"
+    /// Developer key baked in from Config/Local.xcconfig (ABRP_API_KEY) via Info.plist. Empty in CI builds.
+    private static var buildABRPKey: String {
+        let k = (Bundle.main.object(forInfoDictionaryKey: "ABRPAPIKey") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return k.hasPrefix("$(") ? "" : k
+    }
+
     private var source: (any VehicleDataSource)?
     private var consumers: [Task<Void, Never>] = []
 
     init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["useMock": true, "loggingEnabled": true, "liveActivityAutoStart": true])
+        d.register(defaults: ["useMock": true, "loggingEnabled": true, "liveActivityAutoStart": true,
+                              "abrpEnabled": false])
         useMock = d.bool(forKey: "useMock")
+        abrpEnabled = d.bool(forKey: "abrpEnabled")
+        abrpCarModel = d.string(forKey: "abrpCarModel") ?? ""
         loggingEnabled = d.bool(forKey: "loggingEnabled")
         liveActivityAutoStart = d.bool(forKey: "liveActivityAutoStart")
         catalog = (try? PIDCatalog.bundledMEB()) ?? PIDCatalog(version: 0, vehicle: "missing", ecus: [:], pids: [])
         gps.onFix = { [weak self] f in self?.gpsFix(f) }
+        let uploader = abrp
+        Task { [weak self] in
+            await uploader.setStatusHandler { [weak self] s in Task { @MainActor [weak self] in self?.abrpStatus = s } }
+            self?.abrpSettingsChanged()
+        }
     }
 
     private func gpsFix(_ f: GPSFix) {
@@ -170,6 +203,7 @@ final class AppModel {
         stats = s
         // Car went to sleep (charge complete / unplugged and locked): the session is over.
         if s.carAsleep, chargeTracker.active != nil { finishCharge() }
+        abrpRefreshIdle()
     }
 
     // MARK: Drive book (persisted history)
@@ -250,6 +284,7 @@ final class AppModel {
                             driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
                             socPercent: latest[.socPercent], at: latest.timestamp)
         displayRangeMi = rangeSmoother.update(energy.projectedRangeMi(), at: s.timestamp)
+        abrpTick(at: s.timestamp)
         liveActivity.update(liveActivityState())
         if let v = s[.adapterVoltage] { adapterVoltWatch.update(v, at: s.timestamp) }
         if loggingEnabled {
@@ -269,6 +304,7 @@ final class AppModel {
         if isStreaming && !useMock { gps.start() } else { gps.stop() }
         liveActivity.update(liveActivityState(), force: true)
         autoStartLiveActivityIfNeeded()
+        abrpRefreshIdle()
     }
 
     var isStreaming: Bool {
@@ -374,6 +410,66 @@ final class AppModel {
         sessionLogs = SessionLog.list(in: SessionLogs.directory)
         driveHistoryURL = writeDriveHistory()
         chargeHistoryURL = writeChargeHistory()
+    }
+
+    // MARK: ABRP live data
+
+    var abrpReady: Bool { abrpHasToken && abrpKeySource != .missing }
+
+    /// Saves (or with nil/empty, removes) the ABRP user token from ABRP's Live Data setup.
+    func setABRPToken(_ token: String?) {
+        keychain.set(token?.trimmingCharacters(in: .whitespacesAndNewlines), for: Self.abrpTokenAccount)
+        abrpSettingsChanged()
+    }
+
+    /// Optional: a developer key pasted on the phone instead of built in from Local.xcconfig.
+    func setABRPKeyOverride(_ key: String?) {
+        keychain.set(key?.trimmingCharacters(in: .whitespacesAndNewlines), for: Self.abrpKeyAccount)
+        abrpSettingsChanged()
+    }
+
+    private func abrpSettingsChanged() {
+        let token = keychain.string(for: Self.abrpTokenAccount) ?? ""
+        let override = keychain.string(for: Self.abrpKeyAccount) ?? ""
+        let key = override.isEmpty ? Self.buildABRPKey : override
+        abrpHasToken = !token.isEmpty
+        abrpKeySource = !override.isEmpty ? .override : (key.isEmpty ? .missing : .build)
+        abrpCadence.reset()
+        let enabled = abrpEnabled
+        let ready = abrpReady
+        let hasToken = abrpHasToken
+        Task {
+            await abrp.configure(token: token, apiKey: key)
+            if !enabled { await abrp.setOff() }
+            else if !hasToken { await abrp.setNeedsSetup("Add your ABRP user token") }
+            else if !ready { await abrp.setNeedsSetup("No ABRP API key in this build") }
+            else { abrpRefreshIdle() }
+        }
+    }
+
+    /// Why nothing is being sent right now, when that's the case.
+    private func abrpRefreshIdle() {
+        guard abrpEnabled, abrpReady else { return }
+        let why: String?
+        if useMock { why = "Paused: mock data is never sent" }
+        else if !isStreaming { why = "Waiting for the car" }
+        else if stats.carAsleep { why = "Car off" }
+        else { why = nil }
+        guard let why else { return }
+        Task { await abrp.setIdle(why) }
+    }
+
+    /// Hands ABRP a point every 5 s while driving, 30 s during a charge/climate session.
+    /// Real data only, only while connected with the car awake.
+    private func abrpTick(at t: Date) {
+        guard abrpEnabled, abrpReady, !useMock, isStreaming, !stats.carAsleep,
+              latest[.socPercent] != nil else { return }
+        let session = chargeTracker.active != nil
+        guard abrpCadence.shouldSend(at: t, parked: session) else { return }
+        let p = ABRPTelemetry.point(from: energy.latest, fix: lastFix, chargeSessionActive: session,
+                                    now: t, carModel: abrpCarModel.trimmingCharacters(in: .whitespaces))
+        let uploader = abrp
+        Task { await uploader.enqueue(p) }
     }
 
     // MARK: Charging

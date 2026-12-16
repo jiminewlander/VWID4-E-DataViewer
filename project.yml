@@ -29,6 +29,7 @@ targets:
       path: App/Resources/Info.plist
       properties:
         CFBundleDisplayName: ID.4 Energy
+        ABRPAPIKey: $(ABRP_API_KEY)   # ABRP telemetry developer key, from gitignored Config/Local.xcconfig
         UILaunchScreen: {}
         UIBackgroundModes: [bluetooth-central, location]   # location: drive GPS altitude while the app is backgrounded
         NSSupportsLiveActivities: true

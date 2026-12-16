@@ -4,6 +4,8 @@ import ID4Core
 struct DeviceView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("appearance") private var appearance: Appearance = .system
+    @State private var abrpTokenEntry = ""
+    @State private var abrpKeyEntry = ""
 
     var body: some View {
         @Bindable var model = model
@@ -97,6 +99,8 @@ struct DeviceView: View {
                     Text("SoC, Wh/mi and range (or arrival SoC while a trip is tracked) on the Lock Screen, Dynamic Island and, on iOS 26, CarPlay. Updates stop if the Bluetooth link drops; the activity greys out after 2 min.")
                 }
 
+                abrpSection(model)
+
                 Section("Logging") {
                     Toggle("Log drives locally (CSV)", isOn: $model.loggingEnabled)
                     if let url = model.driveHistoryURL {
@@ -121,7 +125,6 @@ struct DeviceView: View {
                 }
 
                 Section("Later (v2)") {
-                    Label("ABRP live telemetry", systemImage: "arrow.up.right.circle").foregroundStyle(Palette.secondary)
                     Label("Routing + charger planning", systemImage: "map").foregroundStyle(Palette.secondary)
                     Label("Full CarPlay app (needs Apple's Driving Task entitlement)", systemImage: "car").foregroundStyle(Palette.secondary)
                 }
@@ -133,6 +136,82 @@ struct DeviceView: View {
             .navigationTitle("Device")
             .task { await model.refreshDrives() }
             .refreshable { await model.refreshDrives() }
+        }
+    }
+
+    @ViewBuilder
+    private func abrpSection(_ model: AppModel) -> some View {
+        @Bindable var model = model
+        Section {
+            Toggle("Send live data to ABRP", isOn: $model.abrpEnabled)
+            if model.abrpEnabled {
+                row("Status", model.abrpStatus.label)
+                if let ok = model.abrpStatus.lastOK {
+                    HStack {
+                        Text("Last accepted").foregroundStyle(Palette.secondary)
+                        Spacer()
+                        Text(ok, style: .relative).foregroundStyle(Palette.primary).monospacedDigit()
+                    }
+                    .font(DS.Typo.body)
+                }
+                if model.abrpStatus.sentCount > 0 || model.abrpStatus.queued > 0 {
+                    row("Points sent · queued", "\(model.abrpStatus.sentCount) · \(model.abrpStatus.queued)")
+                }
+                if model.abrpStatus.dropped > 0 {
+                    row("Dropped (older than 15 min)", "\(model.abrpStatus.dropped)")
+                }
+                if let err = model.abrpStatus.lastError {
+                    Text(err).font(DS.Typo.caption).foregroundStyle(Palette.warn)
+                }
+            }
+
+            if model.abrpHasToken {
+                HStack {
+                    Label("User token saved", systemImage: "key.fill").foregroundStyle(Palette.primary)
+                    Spacer()
+                    Button("Remove", role: .destructive) { model.setABRPToken(nil) }
+                        .buttonStyle(.borderless)
+                }
+                .font(DS.Typo.body)
+            } else {
+                HStack {
+                    SecureField("ABRP user token", text: $abrpTokenEntry)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Save") { model.setABRPToken(abrpTokenEntry); abrpTokenEntry = "" }
+                        .buttonStyle(.borderless)
+                        .disabled(abrpTokenEntry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+
+            switch model.abrpKeySource {
+            case .build:
+                row("API key", "Built in")
+            case .override:
+                HStack {
+                    Text("API key").foregroundStyle(Palette.secondary)
+                    Spacer()
+                    Text("Entered on phone").foregroundStyle(Palette.primary)
+                    Button("Remove", role: .destructive) { model.setABRPKeyOverride(nil) }
+                        .buttonStyle(.borderless)
+                }
+                .font(DS.Typo.body)
+            case .missing:
+                HStack {
+                    SecureField("ABRP API key", text: $abrpKeyEntry)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Save") { model.setABRPKeyOverride(abrpKeyEntry); abrpKeyEntry = "" }
+                        .buttonStyle(.borderless)
+                        .disabled(abrpKeyEntry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+
+            TextField("Car model code (optional)", text: $model.abrpCarModel)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .font(DS.Typo.body)
+        } header: {
+            Text("ABRP live data")
+        } footer: {
+            Text("While the CX is connected and the car is awake, sends SoC, 2AB8 energy, power, speed, temps, HVAC draw, charging state and the phone's GPS position to A Better Route Planner: every 5 s driving, every 30 s while charging or climatising. Mock data is never sent. Get the user token in the ABRP app under the car's Live Data settings (generic/token option). Leave the car model empty to use the car in your ABRP profile. The token is kept in the iPhone Keychain and never written to logs.")
         }
     }
 
