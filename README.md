@@ -75,6 +75,15 @@ Trip screen pulls the forecast for the phone's location (city-level, When-In-Use
 - **Cost:** cached per 0.1° cell, network at most every 30 min per cell; cache persists in Caches so a no-signal start still has the last forecast (≤24 h, shown as *Offline*).
 - **No weather at all:** density falls back to ISA pressure at the last GPS altitude, else 1,620 m (ABQ).
 
+## ABRP live data
+
+The CX is single-client BLE, so ABRP can't read it while this app is connected. Instead the app pushes what it already polls to ABRP's telemetry API (`POST api.iternio.com/1/tlm/send`, backlog via `tlm/bulk`): every 5 s while driving, every 30 s during a charge/climate session, only while connected with the car awake, never in mock mode. Code: `ID4Core/ABRPTelemetry.swift` (field mapping, queue, uploader), wiring in `AppModel` (ABRP section), UI in Device.
+
+- **Developer API key (one-time):** free at abetterrouteplanner.com/resources/api > Manage your telemetry API keys. Put it in `Config/Local.xcconfig` as `ABRP_API_KEY = <key>` (gitignored; reaches the app via Info.plist `ABRPAPIKey`). Or paste it on the phone in Device > ABRP live data (Keychain).
+- **User token:** ABRP app > your car > Live Data > generic/token option. Paste in Device > ABRP live data. Stored in the Keychain (this device only), never logged.
+- **Fields:** soc (HMI 028C), soe (2AB8), power/current (+ = out of pack), voltage, speed (F40D, GPS fallback), batt/ext/cabin temp, hvac_power (0364), odometer, is_charging (energy into the pack while parked, not just "plugged"), is_dcfc, is_parked, lat/lon/elevation/heading from phone GPS (≤15 s old). capacity/soh are left out: 2AB2 includes a buffer. Optional car model code in settings; empty = the car in the token's ABRP profile.
+- Offline: points queue up to 10 min / 120 points, older ones are dropped. A 401/403 or token error stops sending until the token or key changes.
+
 ## OBD notes
 
 - Link: CX GATT per OBDLink's adapter notes (FFF0/FFF1/FFF2, max MTU 247, no queued writes). First subscribe triggers iOS pairing; the CX only allows bonding for 5 min after power-on.
@@ -88,4 +97,4 @@ Trip screen pulls the forecast for the phone's location (city-level, When-In-Use
 
 ## Not in v1
 
-ABRP telemetry push, routing/charger planning, full CarPlay app / home-screen widgets, weather API (wind is a manual slider for now), self-calibrating trip model (separate workstream; plugs in via `TripEstimator`).
+Routing/charger planning, full CarPlay app / home-screen widgets, weather API (wind is a manual slider for now), self-calibrating trip model (separate workstream; plugs in via `TripEstimator`).

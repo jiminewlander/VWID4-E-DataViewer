@@ -5,5 +5,7 @@
 
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
+// ABRP telemetry developer key (app reads it from Info.plist). Set it in Local.xcconfig, never here.
+ABRP_API_KEY =
 
 #include? "Local.xcconfig"

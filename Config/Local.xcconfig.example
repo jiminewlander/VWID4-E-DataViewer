@@ -3,3 +3,8 @@
 // developer.apple.com/account > Membership details. 10 characters.
 
 DEVELOPMENT_TEAM = ABCDE12345
+
+// Optional: ABRP telemetry API key for "Send live data to ABRP" (Device tab).
+// Free: abetterrouteplanner.com/resources/api > Manage your telemetry API keys.
+// Without it the app asks for the key on the phone instead.
+ABRP_API_KEY =
