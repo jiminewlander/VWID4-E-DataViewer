@@ -39,7 +39,7 @@ public struct BusSleepWatch: Sendable {
         guard let e = error as? ELMError else { return .silent }
         switch e {
         case .noData, .timeout, .adapterError, .notConnected: return .silent
-        case .negativeResponse, .decodeFailed, .unexpectedResponse: return .answered
+        case .negativeResponse, .decodeFailed, .notAvailable, .unexpectedResponse: return .answered
         }
     }
 

@@ -41,6 +41,9 @@ final class AppModel {
     // MARK: Live state
     private(set) var connection: ConnectionState = .idle
     private(set) var energy = EnergyModel()
+    /// Range as shown on Live and the Live Activity: smoothed + deadbanded so it doesn't twitch every poll.
+    private(set) var displayRangeMi: Double?
+    private var rangeSmoother = RangeSmoother()
     private(set) var stats = PollStats()
     private(set) var drives: [DriveLogger.DriveFile] = []
     /// Rolling history + drive list. Persisted to disk in real (OBD) mode only; mock gets a scratch copy.
@@ -175,6 +178,7 @@ final class AppModel {
     /// never pollutes real averages.
     private func loadBook() {
         loadChargeBook()
+        rangeSmoother.reset(); displayRangeMi = nil
         energy = EnergyModel(usableKWh: usableKWh)
         bookDirty = false
         guard !useMock else { book = DriveBook(); bookIsPersistent = false; return }
@@ -245,6 +249,7 @@ final class AppModel {
         tripTracker?.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
                             driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
                             socPercent: latest[.socPercent], at: latest.timestamp)
+        displayRangeMi = rangeSmoother.update(energy.projectedRangeMi(), at: s.timestamp)
         liveActivity.update(liveActivityState())
         if let v = s[.adapterVoltage] { adapterVoltWatch.update(v, at: s.timestamp) }
         if loggingEnabled {
@@ -359,7 +364,7 @@ final class AppModel {
             }
         }
         return .init(socPercent: soc?.rounded(), whPerMi: whmi?.rounded(),
-                     rangeMi: energy.projectedRangeMi()?.rounded(), arrivalSoCPercent: arrival?.rounded(),
+                     rangeMi: displayRangeMi ?? energy.projectedRangeMi()?.rounded(), arrivalSoCPercent: arrival?.rounded(),
                      tripRemainingMi: remaining?.rounded(), connected: isStreaming, isMock: useMock,
                      placeholderModel: placeholder)
     }

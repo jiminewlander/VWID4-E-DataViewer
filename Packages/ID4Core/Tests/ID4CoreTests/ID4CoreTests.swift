@@ -114,6 +114,17 @@ final class DecoderTests: XCTestCase {
         XCTAssertEqual(DIDDecoder(length: 1, signed: true).decode([0x80]), -128)
     }
 
+    func testInvalidMarker() {
+        // F40D sends 0xFF (255 kph) while parked and climatising: "not available", not a speed.
+        let d = DIDDecoder(length: 1, invalidRaw: [0xFF])
+        XCTAssertTrue(d.isNotAvailable([0xFF]))
+        XCTAssertNil(d.decode([0xFF]))
+        XCTAssertFalse(d.isNotAvailable([0x30]))
+        XCTAssertEqual(d.decode([0x30]), 48)
+        XCTAssertFalse(DIDDecoder(length: 1).isNotAvailable([0xFF]))
+        XCTAssertEqual(BusSleepWatch.outcome(for: ELMError.notAvailable), .answered, "car is awake when it answers")
+    }
+
     func testShortPayload() {
         XCTAssertNil(DIDDecoder(byteOffset: 1, length: 2).decode([0x01, 0x02]))
     }
@@ -313,6 +324,12 @@ final class EchoSyncTests: XCTestCase {
 final class CatalogV2Tests: XCTestCase {
     func pid(_ f: TelemetryField) throws -> PIDDefinition {
         try XCTUnwrap(try PIDCatalog.bundledMEB().pids.first { $0.field == f })
+    }
+
+    func testCatalogSpeedHasInvalidMarker() throws {
+        let p = try pid(.speedKph)
+        XCTAssertTrue(p.decoder.isNotAvailable([0xFF]))
+        XCTAssertEqual(p.decoder.decode([0x64]), 100)
     }
 
     func testPackTempHasNoMinus40() throws {

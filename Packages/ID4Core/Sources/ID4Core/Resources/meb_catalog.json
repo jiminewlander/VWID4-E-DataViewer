@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "vehicle": "VW MEB (ID.4 2021-2023). ALL ENTRIES UNVERIFIED: community-sourced, validate against the car before trusting.",
   "ecus": {
     "bms": {
@@ -74,9 +74,9 @@
     },
     {
       "field": "speedKph", "ecu": "bms", "did": "F40D", "responses": 1,
-      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 1, "offset": 0 },
+      "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 1, "offset": 0, "invalidRaw": [255] },
       "pollHz": 2, "verified": false, "enabled": true,
-      "source": "evDash, MEB UDS list", "notes": "Answered by the BMS, not the gateway (v1 asked the gateway). km/h."
+      "source": "evDash, MEB UDS list", "notes": "Answered by the BMS, not the gateway (v1 asked the gateway). km/h. 0xFF = not available: seen for ~5 min while parked and climatising on the plug (2026-12-16)."
     },
     {
       "field": "hvacPowerKW", "ecu": "gateway", "did": "0364", "responses": 1,

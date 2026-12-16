@@ -170,6 +170,22 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
                              header: "ID4Energy OBD session, catalog v\(catalog.version), \(catalog.vehicle)")
         lock.withLock { currentLog = log }
         defer { transport.onTraffic = nil; lock.withLock { currentLog = nil }; log.close() }
+        do {
+            try await streamSession(log)
+        } catch {
+            // Without this the log just stops (2026-12-16: the CX dropped BLE ~5-45 s after the car was
+            // switched off, and both logs ended mid-poll with no reason).
+            var why = String(describing: error)
+            if error is CancellationError { why = "stopped" }
+            if let t = error as? OBDLinkTransport.TransportError, case .disconnected = t {
+                why = "BLE link dropped (adapter asleep or out of range)"
+            }
+            log.record(.info, "session ended: \(why)")
+            throw error
+        }
+    }
+
+    private func streamSession(_ log: SessionLog) async throws {
         let staleCounter = Counter()
         transport.onTraffic = { kind, text in
             if kind == .stale || kind == .unsolicited { staleCounter.increment() }
