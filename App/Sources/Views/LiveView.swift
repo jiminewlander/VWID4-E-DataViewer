@@ -24,14 +24,23 @@ struct LiveView: View {
                 }
 
                 // Hero: the one big number.
+                // Charging flips the sign so it matches the Charge tab: + = into the pack. Driving keeps
+                // + = drawn from the pack (regen negative), like Tesla's power meter.
+                let charging = model.activeCharge != nil
+                let shownKW = charging ? kw.map { -$0 } : kw
                 VStack(alignment: .leading, spacing: DS.Space.s) {
-                    Text(model.activeCharge != nil ? ((kw ?? 0) < 0 ? "Charging" : "Parked · from pack")
+                    Text(charging ? ((kw ?? 0) < 0 ? "Charging" : "Parked · from pack")
                          : (kw ?? 0) < 0 ? "Regen" : "Power").dsLabel()
-                    Numeral(value: Fmt.kw(kw, signed: true), unit: "kW", font: DS.Typo.hero,
+                    Numeral(value: Fmt.kw(shownKW, signed: true), unit: "kW", font: DS.Typo.hero,
                             color: (kw ?? 0) < 0 ? Palette.regen : Palette.consume)
                     PowerBar(kw: kw ?? 0)
-                    Text("\(Fmt.whmi(e.instantWhPerMi)) · \(Fmt.mph(fromKph: s[.speedKph]))")
-                        .font(DS.Typo.body).foregroundStyle(Palette.secondary).monospacedDigit()
+                    if charging {
+                        Text((kw ?? 0) < 0 ? "Into the pack · see Charge tab" : "Drawn from the pack while plugged in")
+                            .font(DS.Typo.body).foregroundStyle(Palette.secondary)
+                    } else {
+                        Text("\(Fmt.whmi(e.instantWhPerMi)) · \(Fmt.mph(fromKph: s[.speedKph]))")
+                            .font(DS.Typo.body).foregroundStyle(Palette.secondary).monospacedDigit()
+                    }
                 }
 
                 // Primary trio.

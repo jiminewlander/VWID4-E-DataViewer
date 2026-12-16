@@ -155,7 +155,7 @@ struct ChargeDetail: View {
                        detail: "from \(Fmt.tempF(fromC: s.minPackTempC))")
                 Metric(title: "Climate + aux", value: Fmt.num(s.hvacKWh, 2), unit: "kWh", detail: "0364, while parked")
                 if let b = s.bmsChargedKWh {
-                    Metric(title: "BMS counter", value: Fmt.num(b, 2), unit: "kWh", detail: "1E32 · unverified")
+                    Metric(title: "BMS counter", value: Fmt.num(b, 2), unit: "kWh", detail: "1E32 · BMS lifetime")
                 } else {
                     Metric(title: "Outside", value: Fmt.tempF(fromC: s.minOutsideTempC),
                            detail: s.maxOutsideTempC.map { "to \(Fmt.tempF(fromC: $0))" })

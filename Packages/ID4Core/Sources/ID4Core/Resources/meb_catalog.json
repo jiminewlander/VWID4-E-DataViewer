@@ -171,14 +171,14 @@
       "decoder": { "byteOffset": 0, "length": 1, "signed": false, "scale": 1, "offset": 0 },
       "pollHz": 0.2, "verified": false, "enabled": true,
       "source": "evDash CarVWID3 ('car operation mode'), WiCAN ev_meb CHARGING",
-      "notes": "0 standby, 1 driving, 4 AC charging, 6 DC charging. Drives charge-session detection when present; pack current is the fallback. Check what it reads during a plugged-in preheat."
+      "notes": "0 standby, 1 driving, 4 AC charging, 6 DC charging. Drives charge-session detection when present; pack current is the fallback. Car 2026-12-15: 4 for the whole 120 V L1 session. Still check what it reads during a plugged-in preheat."
     },
     {
       "field": "cumulativeChargedKWh", "ecu": "bms", "did": "1E32",
       "decoder": { "byteOffset": 8, "length": 4, "signed": false, "scale": 0.00011650841201896103, "offset": 0 },
       "pollHz": 0.0167, "verified": false, "enabled": true,
       "source": "evDash CarVWID3 (hex chars 22-30 of the merged reply / 8583.07)",
-      "notes": "Lifetime charged energy at the pack. Multi-frame; offset assumes evDash's merged row starts at 62 1E 32. Session delta is only shown when it is within 2x of integrated pack energy, so a wrong offset just hides it."
+      "notes": "Lifetime charged energy at the pack. Multi-frame; offset assumes evDash's merged row starts at 62 1E 32. Session delta is only shown when it is within 2x of integrated pack energy, so a wrong offset just hides it. Car 2026-12-15 (L1): +0.0154 kWh in 60.6 s = 0.913 kW vs V x I 0.92 kW, decode looks right."
     }
   ]
 }

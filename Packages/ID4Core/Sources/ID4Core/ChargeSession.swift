@@ -15,7 +15,7 @@ public enum ChargeKind: String, Codable, Sendable {
     }
 }
 
-/// 7448 car operation mode (evDash CarVWID3): 0 standby, 1 driving, 4 AC charging, 6 DC charging. Unverified.
+/// 7448 car operation mode (evDash CarVWID3): 0 standby, 1 driving, 4 AC charging, 6 DC charging. Car 2026-12-15: reads 4 on 120 V L1 (AC); 0/1/6 not yet seen.
 public enum CarMode {
     public static let standby = 0.0, driving = 1.0, acCharging = 4.0, dcCharging = 6.0
 }
@@ -56,7 +56,7 @@ public struct ChargeSession: Codable, Sendable, Identifiable, Equatable {
     /// 2AB8 energy content at start / latest, kWh.
     public var startEnergyKWh: Double?
     public var endEnergyKWh: Double?
-    /// 1E32 BMS lifetime charged counter at start / latest (unverified decode; only shown when plausible).
+    /// 1E32 BMS lifetime charged counter at start / latest. Car 2026-12-15 (L1): delta over 61 s = 0.913 kW vs 1E3B x 1E3D = 0.92 kW, so bytes 8-11 / 8583.07 is DC kWh into the pack. Still only shown when plausible.
     public var startCumChargedKWh: Double?
     public var endCumChargedKWh: Double?
     /// Integrated pack energy going in (charging) and coming out (preheat etc.) while parked, kWh. Both >= 0.
