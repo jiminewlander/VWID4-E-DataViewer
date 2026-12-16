@@ -12,6 +12,11 @@ public struct VehicleParams: Sendable, Equatable, Codable {
     public var crr = 0.0095
     public var etaDrive = 0.88          // battery → wheel (guess)
     public var auxKW = 0.30             // 12 V, screens, pumps (guess)
+    /// Drivetrain loss while moving, on top of auxKW (motor/inverter no-load losses the 1/etaDrive slope misses).
+    /// Fit 2026-12-16 by replaying 5 GPS-logged drives (city + freeway, up and down the work/home grade) against
+    /// the car's 2AB8 energy counter: without it the model ran 4-12% low, worst on the slower downhill routes
+    /// (time-based loss, not regen). With it: rms 1.9%, max 3.2%. Regen in that replay fit ~0.90 battery-side.
+    public var drivetrainLossKW = 0.70
     /// Cold-pack drive penalty: alpha x (ref - packC), capped. Car drives vs the refit model:
     /// pack 6C +4%, pack 2.5C (warm car, uphill) 0%, pack 1.5C (cold-soaked, downhill, regen capped) +15%.
     /// So the big hit is cold-soak + regen cap, not pack temp alone; keep a mild slope until a route model
@@ -50,8 +55,10 @@ public struct PhysicsTripEstimator: TripEstimator {
         let fStill = fRoll + fAeroStill
         let fWind = max(fRoll + fAeroWind, 0)
 
-        let driveStill = fStill * distM / p.etaDrive / jPerKWh
-        let driveWind = fWind * distM / p.etaDrive / jPerKWh
+        // The moving loss is propulsion, so it sits in the driving line and the cold-pack factor applies to it.
+        let moving = p.drivetrainLossKW * hours
+        let driveStill = fStill * distM / p.etaDrive / jPerKWh + moving
+        let driveWind = fWind * distM / p.etaDrive / jPerKWh + moving
         let wind = driveWind - driveStill
 
         let battC = Units.fToC(i.batteryTempF ?? i.outsideTempF)
