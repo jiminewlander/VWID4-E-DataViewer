@@ -37,7 +37,8 @@ final class ChargeTrackerTests: XCTestCase {
         let a = try! XCTUnwrap(t.active)
         XCTAssertEqual(a.kind, .ac)
         XCTAssertEqual(a.start, t0, "session is backdated to when charging was first seen")
-        XCTAssertEqual(a.integratedInKWh, 1.216 * (7200 - 60 - 15) / 3600, accuracy: 0.02)
+        let expectedIn: Double = 1.216 * Double(7200 - 60 - 15) / 3600
+        XCTAssertEqual(a.integratedInKWh, expectedIn, accuracy: 0.02)
         XCTAssertEqual(a.avgChargeKW!, 1.216, accuracy: 0.01)
         XCTAssertEqual(a.integratedOutKWh, 0)
         XCTAssertGreaterThan(a.points.count, 100)
@@ -68,8 +69,13 @@ final class ChargeTrackerTests: XCTestCase {
         let a = try! XCTUnwrap(t.active)
         XCTAssertEqual(a.id, id)
         XCTAssertEqual(a.kind, .ac)
-        XCTAssertEqual(a.integratedOutKWh, 13 * 380 / 1000 * (900 - 15) / 3600, accuracy: 0.03)
-        XCTAssertEqual(a.hvacKWh, 6.3 * 885 / 3600 + 0.25 * (1800 - 60) / 3600, accuracy: 0.01)
+        // Split up: newer Xcode times out type-checking the one-line literal mix.
+        let outKW: Double = 13.0 * 380.0 / 1000.0
+        let expectedOut: Double = outKW * 885.0 / 3600.0
+        XCTAssertEqual(a.integratedOutKWh, expectedOut, accuracy: 0.03)
+        let heatKWh: Double = 6.3 * 885.0 / 3600.0
+        let baseKWh: Double = 0.25 * 1740.0 / 3600.0
+        XCTAssertEqual(a.hvacKWh, heatKWh + baseKWh, accuracy: 0.01)
         XCTAssertTrue(a.points.contains { $0.packKW < 0 })
     }
 
@@ -111,7 +117,7 @@ final class ChargeTrackerTests: XCTestCase {
 
     func testEnergyCounterDeltaPreferredOnceItMoves() {
         var t = ChargeTracker()
-        run(&t, from: 0, to: 3600) { sec in self.sample(sec, amps: -3.2, energy: 30 + 1.2 * sec / 3600) }
+        run(&t, from: 0, to: 3600) { sec in self.sample(sec, amps: -3.2, energy: 30.0 + 1.2 * sec / 3600.0) }
         let a = try! XCTUnwrap(t.active)
         XCTAssertEqual(a.energyDeltaKWh!, 1.2 * (3585 - 60) / 3600, accuracy: 0.001)
         XCTAssertEqual(a.packAddedKWh, a.energyDeltaKWh!, accuracy: 1e-9)

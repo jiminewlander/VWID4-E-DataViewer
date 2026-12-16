@@ -68,11 +68,12 @@ actor ELMSession {
         do {
             let raw = try await transport.send(ELMCommands.readDID(pid.did, responses: pid.responses))
             let payload = try ELMResponseParser.readDIDPayload(raw: raw, did: pid.did)
+            if pid.decoder.isNotAvailable(payload) { throw ELMError.notAvailable }
             guard let v = pid.decoder.decode(payload) else { throw ELMError.decodeFailed(payloadBytes: payload.count) }
             return (v, raw)
         } catch let e as ELMError {
             switch e {
-            case .noData, .negativeResponse, .decodeFailed:
+            case .noData, .negativeResponse, .decodeFailed, .notAvailable:
                 break   // ECU answered (or declined): adapter settings are still good
             default:
                 // Timeout / adapter error (e.g. LV RESET): don't trust cached headers any more.

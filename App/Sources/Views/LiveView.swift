@@ -23,22 +23,21 @@ struct LiveView: View {
                         .font(DS.Typo.caption).foregroundStyle(Palette.warn)
                 }
 
-                // Hero: the one big number.
-                // Charging flips the sign so it matches the Charge tab: + = into the pack. Driving keeps
-                // + = drawn from the pack (regen negative), like Tesla's power meter.
+                // Hero: the one big number. Unsigned: the label (Power / Regen / Charging), the color and
+                // the bar's side say which way energy flows, so regen reads "Regen 31.8 kW", not "-31.8".
                 let charging = model.activeCharge != nil
-                let shownKW = charging ? kw.map { -$0 } : kw
+                let intoPack = (kw ?? 0) < 0
                 VStack(alignment: .leading, spacing: DS.Space.s) {
-                    Text(charging ? ((kw ?? 0) < 0 ? "Charging" : "Parked · from pack")
-                         : (kw ?? 0) < 0 ? "Regen" : "Power").dsLabel()
-                    Numeral(value: Fmt.kw(shownKW, signed: true), unit: "kW", font: DS.Typo.hero,
-                            color: (kw ?? 0) < 0 ? Palette.regen : Palette.consume)
+                    Text(charging ? (intoPack ? "Charging" : "Parked · from pack")
+                         : intoPack ? "Regen" : "Power").dsLabel()
+                    Numeral(value: Fmt.kw(kw.map(abs)), unit: "kW", font: DS.Typo.hero,
+                            color: intoPack ? Palette.regen : Palette.consume)
                     PowerBar(kw: kw ?? 0)
                     if charging {
                         Text((kw ?? 0) < 0 ? "Into the pack · see Charge tab" : "Drawn from the pack while plugged in")
                             .font(DS.Typo.body).foregroundStyle(Palette.secondary)
                     } else {
-                        Text("\(Fmt.whmi(e.instantWhPerMi)) · \(Fmt.mph(fromKph: s[.speedKph]))")
+                        Text("\(Fmt.whmi(e.instantWhPerMi.map(abs)))\(intoPack ? " back" : "") · \(Fmt.mph(fromKph: s[.speedKph]))")
                             .font(DS.Typo.body).foregroundStyle(Palette.secondary).monospacedDigit()
                     }
                 }
@@ -48,7 +47,7 @@ struct LiveView: View {
                     Metric(title: "Battery", value: s[.socPercent].map { Fmt.num($0) } ?? Fmt.dash, unit: "%",
                            detail: e.remainingKWh.map { "\(Fmt.num($0, 1)) kWh" },
                            color: Palette.soc(s[.socPercent]))
-                    Metric(title: "Range", value: Fmt.num(e.projectedRangeMi()), unit: "mi",
+                    Metric(title: "Range", value: Fmt.num(model.displayRangeMi ?? e.projectedRangeMi()), unit: "mi",
                            detail: "30 mi avg", color: Palette.accent)
                     Metric(title: "Wh/mi", value: Fmt.num(e.rollingWhPerMi(miles: 30) ?? e.driveWhPerMi),
                            detail: "last 30 mi")

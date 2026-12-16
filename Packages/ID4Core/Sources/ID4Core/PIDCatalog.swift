@@ -33,19 +33,36 @@ public struct DIDDecoder: Codable, Hashable, Sendable {
     public var signed: Bool
     public var scale: Double
     public var offset: Double
+    /// Raw values the ECU sends for "signal not available". F40D answers 0xFF (= 255 kph) while the car is
+    /// parked and climatising (car test 2026-12-16), which ended charge sessions and added phantom miles.
+    public var invalidRaw: [UInt64]?
 
-    public init(byteOffset: Int = 0, length: Int, signed: Bool = false, scale: Double = 1, offset: Double = 0) {
+    public init(byteOffset: Int = 0, length: Int, signed: Bool = false, scale: Double = 1, offset: Double = 0,
+                invalidRaw: [UInt64]? = nil) {
         self.byteOffset = byteOffset
         self.length = length
         self.signed = signed
         self.scale = scale
         self.offset = offset
+        self.invalidRaw = invalidRaw
     }
 
-    public func decode(_ payload: [UInt8]) -> Double? {
+    private func raw(_ payload: [UInt8]) -> UInt64? {
         guard length > 0, length <= 8, byteOffset >= 0, payload.count >= byteOffset + length else { return nil }
         var raw: UInt64 = 0
         for b in payload[byteOffset..<(byteOffset + length)] { raw = (raw << 8) | UInt64(b) }
+        return raw
+    }
+
+    /// The ECU answered, but with its "not available" marker.
+    public func isNotAvailable(_ payload: [UInt8]) -> Bool {
+        guard let invalidRaw, let r = raw(payload) else { return false }
+        return invalidRaw.contains(r)
+    }
+
+    /// nil if the reply is too short or carries the "not available" marker.
+    public func decode(_ payload: [UInt8]) -> Double? {
+        guard let raw = raw(payload), !(invalidRaw?.contains(raw) ?? false) else { return nil }
         let value: Double
         if signed {
             let bits = UInt64(length * 8)

@@ -131,6 +131,8 @@ public enum ELMError: Error, Equatable, Sendable, CustomStringConvertible {
     case negativeResponse(service: UInt8, nrc: UInt8)
     case unexpectedResponse(String)
     case decodeFailed(payloadBytes: Int)
+    /// ECU answered with its "signal not available" value (see `DIDDecoder.invalidRaw`).
+    case notAvailable
     case timeout
     case notConnected
 
@@ -143,6 +145,7 @@ public enum ELMError: Error, Equatable, Sendable, CustomStringConvertible {
         case .unexpectedResponse(let r):
             "Unexpected: \(r.replacingOccurrences(of: "\r", with: " ").prefix(40))"
         case .decodeFailed(let n): "Reply too short (\(n) data bytes)"
+        case .notAvailable: "Not available (ECU sent its invalid marker)"
         case .timeout: "Timeout (no prompt)"
         case .notConnected: "Not connected"
         }
