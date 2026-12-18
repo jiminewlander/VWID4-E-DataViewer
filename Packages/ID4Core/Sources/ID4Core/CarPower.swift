@@ -2,7 +2,8 @@ import Foundation
 
 /// Decides when the car has gone to sleep (stop polling) and when it is back (resume), so the CX can
 /// stay plugged in without keeping MEB modules awake. Every UDS request is a CAN frame and can wake the
-/// gateway, so while the car is off the only traffic is ATRV, which the adapter answers itself.
+/// gateway, so while the car is off the traffic is ATRV, which the adapter answers itself, plus one
+/// rate-limited BMS read (`busProbeInterval`) to catch L1 charging.
 public enum CarPower {
     /// 12 V at or above this means the DC-DC is charging, i.e. the HV system is up (driving, charging,
     /// preconditioning). Car logs: 14.0-15.45 V with the DC-DC on; a resting AGM sits ~12.4-12.9 V.
@@ -14,6 +15,10 @@ public enum CarPower {
     public static let silentReadsToSleep = 6
     /// ATRV cadence: cross-check for 465D while awake, wake probe while asleep.
     public static let voltageInterval: TimeInterval = 30
+    /// While the 12 V says "off", at most one UDS read (BMS 7448) this often. ATRV alone can't see an L1
+    /// charge: the DC-DC idles and the 12 V sits at ~12.9 V like a parked car (2026-12-17). One frame per
+    /// 10 min is the cost of logging charge sessions; watch the resting 12 V if it ever looks worse.
+    public static let busProbeInterval: TimeInterval = 600
 
     /// Parses an ATRV reply ("ATRV\r14.2V" with echo, or "12.6V"). nil for "?" or junk.
     public static func parseATRV(_ raw: String) -> Double? {

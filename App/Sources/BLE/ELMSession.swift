@@ -62,6 +62,11 @@ actor ELMSession {
         CarPower.parseATRV(try await transport.send("ATRV"))
     }
 
+    /// Adapter-only query (e.g. STSLLT), for the session log. Never touches the bus; errors ignored.
+    func adapterQuery(_ cmd: String) async {
+        _ = try? await transport.send(cmd)
+    }
+
     /// Returns the decoded value and the raw reply (for the session log).
     func read(_ pid: PIDDefinition) async throws -> (value: Double, raw: String) {
         try await select(ecuKey: pid.ecu)
