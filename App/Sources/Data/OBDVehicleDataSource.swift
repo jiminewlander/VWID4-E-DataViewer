@@ -59,6 +59,9 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     private var loop: Task<Void, Never>?
     private var currentLog: SessionLog?
     private var nudged = false
+    /// Last single-UDS "is the bus up?" probe (see `CarPower.busProbeInterval`). Kept across sessions so
+    /// the CX's car-off reconnect churn can't turn it into a frame every couple of minutes.
+    private var lastBusProbe: Date?
     /// Charge session in progress: sparse polling (see PollScheduler.setChargeMode).
     private var chargeMode = false
 
@@ -177,7 +180,12 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
             // switched off, and both logs ended mid-poll with no reason).
             var why = String(describing: error)
             if error is CancellationError { why = "stopped" }
+            // Same BLE drop, two paths: the disconnect callback (.disconnected) or the next send finding no
+            // peripheral (.notConnected, 2026-12-17 charge log). Label both the same.
             if let t = error as? OBDLinkTransport.TransportError, case .disconnected = t {
+                why = "BLE link dropped (adapter asleep or out of range)"
+            }
+            if let e = error as? ELMError, case .notConnected = e {
                 why = "BLE link dropped (adapter asleep or out of range)"
             }
             log.record(.info, "session ended: \(why)")
@@ -197,6 +205,10 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
         try await session.initialize()
         let adapter = await session.adapterID
         log.record(.info, "adapter: \(adapter)")
+        // STN PowerSave: why the CX last slept/woke and its active triggers (read-only, logged via the tap).
+        // 2026-12-17 it dropped BLE ~2.5 min after the 12 V fell to 12.9 V while charging on L1.
+        await session.adapterQuery("STSLLT")
+        await session.adapterQuery("STSLCS")
 
         var scheduler = PollScheduler(pids: catalog.enabledPIDs, blocks: PollScheduler.protocolBlocks(catalog))
         var appliedChargeMode = false
@@ -217,11 +229,44 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
             return v
         }
 
+        /// One BMS 7448 read to tell "parked, DC-DC off" from "charging on L1 with the DC-DC idle": both
+        /// read ~12.9 V on ATRV (2026-12-17: 14.2 -> 12.9 V right after the charger started, BMS still
+        /// answering). nil = not due (rate-limited) or no 7448 in the catalog; true = the car is in a
+        /// non-standby mode (1 driving, 4/6 charging). A reply of 0 (standby) counts as asleep: the frame
+        /// itself may have woken the BMS, and polling a parked car would keep it awake.
+        let busProbePID = catalog.enabledPIDs.first { $0.ecu == "bms" && $0.did == "7448" }
+        func busAnswers() async throws -> Bool? {
+            guard let pid = busProbePID else { return nil }
+            let due = lock.withLock { () -> Bool in
+                if let t = lastBusProbe, Date().timeIntervalSince(t) < CarPower.busProbeInterval { return false }
+                lastBusProbe = Date()
+                return true
+            }
+            guard due else { return nil }
+            do {
+                let r = try await session.read(pid)
+                log.record(.ok, "\(pid.id) \(pid.field.rawValue)=\(r.value) (bus probe)")
+                emit(TelemetrySample(timestamp: Date(), values: [pid.field: r.value]))
+                return r.value != 0
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch OBDLinkTransport.TransportError.disconnected {
+                throw OBDLinkTransport.TransportError.disconnected
+            } catch ELMError.notConnected {
+                throw ELMError.notConnected
+            } catch {
+                let reason = (error as? ELMError)?.description ?? String(describing: error)
+                log.record(.err, "\(pid.id) bus probe: \(reason)")
+                return false   // silent or refused: stay asleep, ATRV still watches for the DC-DC
+            }
+        }
+
         func sleepLabel(_ v: Double?) -> String {
             "Car off · polling paused" + (v.map { String(format: " · 12 V %.1f V", $0) } ?? "")
         }
 
         func enterSleep(_ v: Double?, reason: String) {
+            lock.withLock { lastBusProbe = Date() }   // the bus just went quiet; next probe in 10 min
             wake = WakeWatch(startingAt: v)
             asleepSince = Date()
             busWatch.reset()
@@ -244,8 +289,15 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
         }
 
         // Car already off (CX reconnected in the driveway): don't send a single UDS frame.
+        // Exception: one rate-limited BMS read, because an L1 charge also sits at ~12.9 V.
         if let v = try? await probeVoltage(), v < CarPower.dcdcOnVolts {
-            enterSleep(v, reason: String(format: "12 V %.2f V at connect, DC-DC off", v))
+            if try await busAnswers() == true {
+                log.record(.info, String(format: "12 V %.2f V at connect but BMS answers (charging?); polling", v))
+                emit(.streaming(name: peripheralName))
+                onStats?(stats)
+            } else {
+                enterSleep(v, reason: String(format: "12 V %.2f V at connect, DC-DC off", v))
+            }
         } else {
             emit(.streaming(name: peripheralName))
             onStats?(stats)
@@ -267,6 +319,8 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
                 }
                 if w.shouldWake(v) {
                     resume(String(format: "12 V %.2f V, DC-DC on", v))
+                } else if try await busAnswers() == true {
+                    resume(String(format: "BMS answers with 12 V %.2f V (charging?)", v))
                 } else {
                     wake = w
                     emit(.waiting(sleepLabel(v)))
@@ -306,6 +360,13 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
                     stats.pidStatus[pid.id]?.lastOK = Date()
                     log.record(.ok, "\(pid.id) \(pid.field.rawValue)=\(r.value)")
                     busWatch.record(.answered, ecu: pid.ecu)
+                    // Charge over (or a probe-woken BMS): standby with the DC-DC off = parked. Stop polling
+                    // so we don't hold the car awake; silence alone may never come while we keep asking.
+                    if pid.id == busProbePID?.id, r.value == 0,
+                       let v = stats.adapterVoltage, v < CarPower.dcdcOnVolts {
+                        enterSleep(v, reason: String(format: "car mode 0 (standby) with 12 V %.2f V", v))
+                        break
+                    }
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch OBDLinkTransport.TransportError.disconnected {
