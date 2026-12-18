@@ -26,6 +26,7 @@ public final class SessionLog: @unchecked Sendable {
         public let url: URL
         public let created: Date
         public let bytes: Int
+        public init(url: URL, created: Date, bytes: Int) { self.url = url; self.created = created; self.bytes = bytes }
     }
 
     public let url: URL
@@ -50,7 +51,7 @@ public final class SessionLog: @unchecked Sendable {
         url = directory.appendingPathComponent("obd-session-\(f.string(from: start)).log")
         FileManager.default.createFile(atPath: url.path, contents: Data("# \(header)\n".utf8))
         handle = try? FileHandle(forWritingTo: url)
-        Self.prune(directory, keep: 20)
+        Self.prune(directory, sparing: url)
     }
 
     public static func visible(_ s: String) -> String {
@@ -95,7 +96,23 @@ public final class SessionLog: @unchecked Sendable {
         }.sorted { $0.url.lastPathComponent > $1.url.lastPathComponent }
     }
 
-    private static func prune(_ directory: URL, keep: Int) {
-        for f in list(in: directory).dropFirst(keep) { try? FileManager.default.removeItem(at: f.url) }
+    /// Retention. Logs under `idleBytes` are car-off reconnects (connect, ATRV, "car asleep", BLE drop:
+    /// ~1.6 KB each). The CX re-pairs every time it wakes in the garage, so these pile up fast, and with a
+    /// plain keep-newest-20 they pushed real drive logs out within an evening (2026-12-17 drive home lost).
+    /// So the two kinds get separate budgets: idle logs can never evict a drive.
+    public static let idleBytes = 8_000
+    public static let keepIdle = 5
+    public static let keepData = 40
+
+    /// Files to delete, given the directory listing (newest first) and the file being created now.
+    public static func pruneVictims(_ files: [File], sparing current: URL? = nil) -> [File] {
+        let old = files.filter { $0.url.standardizedFileURL != current?.standardizedFileURL }
+        let idle = old.filter { $0.bytes < idleBytes }
+        let data = old.filter { $0.bytes >= idleBytes }
+        return Array(idle.dropFirst(keepIdle)) + Array(data.dropFirst(keepData))
+    }
+
+    private static func prune(_ directory: URL, sparing current: URL) {
+        for f in pruneVictims(list(in: directory), sparing: current) { try? FileManager.default.removeItem(at: f.url) }
     }
 }

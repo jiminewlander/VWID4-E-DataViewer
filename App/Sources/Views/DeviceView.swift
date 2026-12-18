@@ -66,20 +66,19 @@ struct DeviceView: View {
                     if model.sessionLogs.isEmpty {
                         Text("No sessions yet").foregroundStyle(Palette.secondary)
                     }
-                    ForEach(model.sessionLogs.prefix(10)) { f in
-                        ShareLink(item: f.url) {
-                            HStack {
-                                Text(f.url.lastPathComponent).font(DS.Typo.body)
-                                Spacer()
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(f.bytes), countStyle: .file))
-                                    .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
-                            }
+                    // Drives first: car-off reconnect logs (~1.6 KB each) used to fill the whole list.
+                    ForEach(model.sessionLogs.filter { $0.bytes >= SessionLog.idleBytes }.prefix(15)) { logRow($0) }
+                    let idle = model.sessionLogs.filter { $0.bytes < SessionLog.idleBytes }
+                    if !idle.isEmpty {
+                        DisclosureGroup("Car-off reconnects (\(idle.count))") {
+                            ForEach(idle) { logRow($0) }
                         }
+                        .font(DS.Typo.body)
                     }
                 } header: {
                     Text("Raw OBD logs")
                 } footer: {
-                    Text("Every command and reply from the adapter, one file per connection. Share one after a car test. Pull to refresh.")
+                    Text("Every command and reply from the adapter, one file per connection. Share one after a car test. Pull to refresh. Car-off reconnects keep only the newest \(SessionLog.keepIdle) so they can't push out drives; all logs are also in Files › On My iPhone › ID.4 Energy › obd-logs.")
                 }
 
                 Section {
@@ -212,6 +211,17 @@ struct DeviceView: View {
             Text("ABRP live data")
         } footer: {
             Text("While the CX is connected and the car is awake, sends SoC, 2AB8 energy, power, speed, temps, HVAC draw, charging state and the phone's GPS position to A Better Route Planner: every 5 s driving, every 30 s while charging or climatising. Mock data is never sent. Get the user token in the ABRP app under the car's Live Data settings (generic/token option). Leave the car model empty to use the car in your ABRP profile. The token is kept in the iPhone Keychain and never written to logs.")
+        }
+    }
+
+    private func logRow(_ f: SessionLog.File) -> some View {
+        ShareLink(item: f.url) {
+            HStack {
+                Text(f.url.lastPathComponent).font(DS.Typo.body)
+                Spacer()
+                Text(ByteCountFormatter.string(fromByteCount: Int64(f.bytes), countStyle: .file))
+                    .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
+            }
         }
     }
 

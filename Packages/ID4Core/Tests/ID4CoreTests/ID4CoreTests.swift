@@ -396,6 +396,34 @@ final class SessionLogTests: XCTestCase {
         XCTAssertTrue(text.contains(" RX 221E3B\\r621E3B05F4\\r"))
         XCTAssertEqual(SessionLog.list(in: dir).count, 1)
     }
+
+    /// 2026-12-17: ~20 car-off reconnect logs (1.6 KB each) evicted the drive home. Idle logs must not
+    /// push out drives, and the file being opened must never be deleted.
+    func testIdleReconnectsCannotEvictDrives() {
+        func file(_ i: Int, _ bytes: Int) -> SessionLog.File {
+            SessionLog.File(url: URL(fileURLWithPath: String(format: "/tmp/obd-session-20261217-%06d.log", i)),
+                            created: Date(timeIntervalSince1970: Double(i)), bytes: bytes)
+        }
+        let drive = file(100, 2_400_000)
+        let idles = (101...130).map { file($0, 1_611) }
+        let current = file(131, 120)
+        let listing = ([current] + idles.reversed() + [drive])   // newest first, like list(in:)
+        let victims = Set(SessionLog.pruneVictims(listing, sparing: current.url).map(\.url))
+        XCTAssertFalse(victims.contains(drive.url))
+        XCTAssertFalse(victims.contains(current.url))
+        XCTAssertEqual(victims.count, idles.count - SessionLog.keepIdle)
+        // the newest idle logs are the ones kept
+        XCTAssertFalse(victims.contains(idles.last!.url))
+        XCTAssertTrue(victims.contains(idles.first!.url))
+    }
+
+    func testDataLogsKeepNewest() {
+        let files = (0..<(SessionLog.keepData + 3)).reversed().map {
+            SessionLog.File(url: URL(fileURLWithPath: "/tmp/d\($0).log"), created: .distantPast, bytes: 50_000)
+        }
+        let victims = SessionLog.pruneVictims(files)
+        XCTAssertEqual(victims.map(\.url.lastPathComponent), ["d2.log", "d1.log", "d0.log"])
+    }
 }
 
 final class PollBlockTests: XCTestCase {
