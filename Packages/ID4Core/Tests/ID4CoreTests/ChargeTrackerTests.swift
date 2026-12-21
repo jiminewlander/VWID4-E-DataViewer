@@ -91,6 +91,15 @@ final class ChargeTrackerTests: XCTestCase {
         XCTAssertNil(t.active)
     }
 
+    func testRedLightWithHeaterInDriveIsNotConditioning() {
+        // Dec 21 drive: stopped ~90 s at a light, 7448 = 1, PTC 1.2 kW. Used to start a conditioning session.
+        var t = ChargeTracker()
+        run(&t, from: 0, to: 120, step: 1) { self.sample($0, amps: 4, aux: 1.2, mode: CarMode.driving) }
+        XCTAssertNil(t.active)
+        run(&t, from: 120, to: 300, step: 1) { self.sample($0, amps: -2, aux: 1.2, mode: CarMode.driving) }
+        XCTAssertNil(t.active, "pack current noise at a stop in D doesn't count as charging either")
+    }
+
     func testDrivingAwayEndsSession() {
         var t = ChargeTracker()
         run(&t, from: 0, to: 900) { self.sample($0, amps: -3.2) }
