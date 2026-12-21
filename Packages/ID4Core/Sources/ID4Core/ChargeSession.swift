@@ -15,7 +15,7 @@ public enum ChargeKind: String, Codable, Sendable {
     }
 }
 
-/// 7448 car operation mode (evDash CarVWID3): 0 standby, 1 driving, 4 AC charging, 6 DC charging. Car 2026-12-15: reads 4 on 120 V L1 (AC); 0/1/6 not yet seen.
+/// 7448 car operation mode (evDash CarVWID3): 0 standby, 1 driving, 4 AC charging, 6 DC charging. Car: reads 4 on 120 V L1 (AC, 2026-12-15), 1 while driving and stopped at lights in D (2026-12-21); 0/6 not yet seen.
 public enum CarMode {
     public static let standby = 0.0, driving = 1.0, acCharging = 4.0, dcCharging = 6.0
 }
@@ -135,7 +135,7 @@ public struct ChargeSession: Codable, Sendable, Identifiable, Equatable {
 
 /// Detects charge / parked-conditioning sessions from merged telemetry and accumulates them.
 ///
-/// Start (car parked, speed <= `parkedKph`):
+/// Start (car parked: speed <= `parkedKph` and 7448 not reading driving):
 ///  - 7448 says AC/DC charging: immediately, or
 ///  - pack current <= `chargeCurrentA` (into the pack) for `confirmSeconds`, or
 ///  - HV aux (0364) >= `conditioningKW` for `confirmSeconds` (preheat/cool, plugged or not).
@@ -190,7 +190,8 @@ public struct ChargeTracker: Sendable {
         let speed = s[.speedKph] ?? 0
         let mode = s[.carMode]
         let pluggedByMode = mode == CarMode.acCharging || mode == CarMode.dcCharging
-        let parked = speed <= Self.parkedKph
+        // 7448 = 1 is the car in drive (confirmed 2026-12-21): a red light with the heater on is not a session.
+        let parked = speed <= Self.parkedKph && mode != CarMode.driving
         let chargingNow = pluggedByMode || (parked && (s[.packCurrent] ?? 0) <= Self.chargeCurrentA)
         let conditioningNow = parked && (s[.hvacPowerKW] ?? 0) >= Self.conditioningKW
         let engaged = chargingNow || conditioningNow
