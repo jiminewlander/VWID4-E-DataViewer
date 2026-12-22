@@ -13,10 +13,11 @@ public struct VehicleParams: Sendable, Equatable, Codable {
     public var etaDrive = 0.88          // battery → wheel (guess)
     public var auxKW = 0.30             // 12 V, screens, pumps (guess)
     /// Drivetrain loss while moving, on top of auxKW (motor/inverter no-load losses the 1/etaDrive slope misses).
-    /// Fit 2026-12-16 by replaying 5 GPS-logged drives (city + freeway, up and down the work/home grade) against
-    /// the car's 2AB8 energy counter: without it the model ran 4-12% low, worst on the slower downhill routes
-    /// (time-based loss, not regen). With it: rms 1.9%, max 3.2%. Regen in that replay fit ~0.90 battery-side.
-    public var drivetrainLossKW = 0.70
+    /// Refit 2026-12-21 by replaying 20 GPS-logged drives (Dec 15-21, pack 2-16 C) with regen at 0.90, scored against
+    /// both the car's 2AB8 energy counter and pack V x I, which disagree by ~4%. Total bias: 0.7 kW gave +5.6% / +1.9%,
+    /// 0.5 kW gives +2.5% / -1.2%, 0.4 kW +0.9% / -2.7%. 0.7 was the Dec 16 fit to 5 drives.
+    /// Not separable from etaDrive on this data (0.92 fits 2AB8 about as well).
+    public var drivetrainLossKW = 0.50
     /// Cold-pack drive penalty: alpha x (ref - packC), capped. Car drives vs the refit model:
     /// pack 6C +4%, pack 2.5C (warm car, uphill) 0%, pack 1.5C (cold-soaked, downhill, regen capped) +15%.
     /// So the big hit is cold-soak + regen cap, not pack temp alone; keep a mild slope until a route model
