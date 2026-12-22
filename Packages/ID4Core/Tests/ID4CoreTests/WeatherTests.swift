@@ -63,19 +63,19 @@ final class PhysicsTripEstimatorTests: XCTestCase {
     }
 
     func testDocSanityCheckSeaLevel65() {
-        // Car-fit params (CdA 0.55, Crr 0.0095, 2026-12-15; 0.7 kW moving loss, 2026-12-16): 65 mph, 20 °C,
-        // sea level, no wind → ~259 Wh/mi incl. aux (248 before the moving loss; doc prior with CdA 0.71 was ~284).
+        // Car-fit params (CdA 0.55, Crr 0.0095, 2026-12-15; 0.5 kW moving loss, 2026-12-21): 65 mph, 20 °C,
+        // sea level, no wind → ~256 Wh/mi incl. aux (248 before the moving loss; doc prior with CdA 0.71 was ~284).
         let e = est.estimate(input(density: ratio(tempF: 68, hPa: 1013.25)))
         XCTAssertFalse(e.isPlaceholder)
-        XCTAssertEqual(e.whPerMi, 259, accuracy: 4)
+        XCTAssertEqual(e.whPerMi, 256, accuracy: 4)
         XCTAssertEqual(e.breakdown.map(\.kWh).reduce(0, +), e.totalKWh, accuracy: 1e-9)
     }
 
     func testAlbuquerqueAltitude() {
-        // ~18% thinner air drops 65 mph from ~259 to ~234 Wh/mi (68 °F so no cold-battery term). The Dec 16
+        // ~18% thinner air drops 65 mph from ~256 to ~231 Wh/mi (68 °F so no cold-battery term). The Dec 16
         // freeway up/down pair averaged within ~5% of this once grade is taken out (wind unknown).
         let e = est.estimate(input(tempF: 68, density: ratio(tempF: 68, hPa: 833)))
-        XCTAssertEqual(e.whPerMi, 234, accuracy: 4)
+        XCTAssertEqual(e.whPerMi, 231, accuracy: 4)
     }
 
     func testHeadwindCostsMoreThanTailwindSaves() {
@@ -113,10 +113,10 @@ final class PhysicsTripEstimatorTests: XCTestCase {
     func testMovingLossIsTimeBasedAndInDriving() {
         var noLoss = VehicleParams(); noLoss.drivetrainLossKW = 0
         let base = PhysicsTripEstimator(params: noLoss)
-        // 100 mi at 25 mph = 4 h x 0.7 kW = 2.8 kWh; at 65 mph = 1.08 kWh. Booked under Driving, not a new line.
+        // 100 mi at 25 mph = 4 h x 0.5 kW = 2.0 kWh; at 65 mph = 0.77 kWh. Booked under Driving, not a new line.
         for mph in [25.0, 65.0] {
             let extra = est.estimate(input(mph: mph)).kWh(.driving) - base.estimate(input(mph: mph)).kWh(.driving)
-            XCTAssertEqual(extra, 0.7 * 100 / mph, accuracy: 1e-9)
+            XCTAssertEqual(extra, 0.5 * 100 / mph, accuracy: 1e-9)
         }
         XCTAssertEqual(est.estimate(input()).breakdown.count, base.estimate(input()).breakdown.count)
     }
