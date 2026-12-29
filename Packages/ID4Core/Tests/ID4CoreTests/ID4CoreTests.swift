@@ -137,6 +137,16 @@ final class CatalogTests: XCTestCase {
         XCTAssertTrue(c.pids.allSatisfy { !$0.verified }, "community DIDs must ship unverified")
         for p in c.pids { XCTAssertNotNil(c.ecus[p.ecu], "unknown ECU \(p.ecu)") }
     }
+
+    func testHVACPowerDropsParkedSpikes() throws {
+        // One-sample 12.7 / 25.4 kW readings while parked, with 0360 showing ~0.14 kW (car logs 2026-12-18 and 12-29).
+        let c = try PIDCatalog.bundledMEB()
+        let d = try XCTUnwrap(c.pids.first { $0.did == "0364" }).decoder
+        XCTAssertNil(d.decode([0x00, 0x7F]))
+        XCTAssertNil(d.decode([0x00, 0xFE]))
+        XCTAssertEqual(try XCTUnwrap(d.decode([0x00, 0x2E])), 4.6, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(d.decode([0x00, 0x44])), 6.8, accuracy: 1e-9)
+    }
 }
 
 final class SchedulerTests: XCTestCase {
