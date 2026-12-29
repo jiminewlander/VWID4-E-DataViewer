@@ -1,5 +1,5 @@
 {
-  "version": 7,
+  "version": 8,
   "vehicle": "VW MEB (ID.4 2021-2023). ALL ENTRIES UNVERIFIED: community-sourced, validate against the car before trusting.",
   "ecus": {
     "bms": {
@@ -80,10 +80,10 @@
     },
     {
       "field": "hvacPowerKW", "ecu": "gateway", "did": "0364", "responses": 1,
-      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.1, "offset": 0 },
+      "decoder": { "byteOffset": 0, "length": 2, "signed": false, "scale": 0.1, "offset": 0, "invalidRaw": [127, 254] },
       "pollHz": 0.5, "verified": false, "enabled": true,
       "source": "MEB UDS list ('HV auxiliary consumer power')",
-      "notes": "(A*256+B)/10 kW. All HV auxiliaries. Car-checked 2026-12-14/15: equals 0360 x pack V at every sample; heater off 0.24 kW avg, heater on 26F 3.7 kW avg (6.8 peak). = cabin PTC/compressor + battery heater (1620) + ~0.2 kW base. EnergyModel splits it with HVACSplit."
+      "notes": "(A*256+B)/10 kW. All HV auxiliaries. Car-checked 2026-12-14/15: equals 0360 x pack V at every sample; heater off 0.24 kW avg, heater on 26F 3.7 kW avg (6.8 peak). = cabin PTC/compressor + battery heater (1620) + ~0.2 kW base. EnergyModel splits it with HVACSplit. Raw 127 / 254 (12.7 / 25.4 kW) = bogus one-sample spikes while parked: seen once each (2026-12-18, 2026-12-29), with 0360 at 0.38 A (~0.14 kW)."
     },
     {
       "field": "odometerKm", "ecu": "gateway", "did": "295A", "responses": 1,
