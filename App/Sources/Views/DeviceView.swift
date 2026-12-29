@@ -6,12 +6,31 @@ struct DeviceView: View {
     @AppStorage("appearance") private var appearance: Appearance = .system
     @State private var abrpTokenEntry = ""
     @State private var abrpKeyEntry = ""
-    @AppStorage("probeSweep") private var probeSweep = true
+    /// `-demoBattery YES` at launch opens the battery screen (CI screenshots).
+    @State private var path: [Route] = UserDefaults.standard.bool(forKey: "demoBattery") ? [.batteryHealth] : []
+
+    enum Route: Hashable { case batteryHealth }
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
+                Section {
+                    NavigationLink(value: Route.batteryHealth) {
+                        let h = model.batteryHealth
+                        Label {
+                            VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                                Text("Battery health").font(DS.Typo.body)
+                                Text(h.readings.isEmpty ? "No test yet"
+                                     : h.isDue(now: Date()) ? "\(h.verdict.title) · monthly test due" : h.verdict.title)
+                                    .font(DS.Typo.caption).foregroundStyle(Palette.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: h.verdict.level.symbol).foregroundStyle(h.verdict.level.color)
+                        }
+                    }
+                }
+
                 Section("Display") {
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { Text($0.label).tag($0) }
@@ -52,8 +71,6 @@ struct DeviceView: View {
                         Text("Two independent readings: the DC-DC converter's own report and the adapter's voltmeter. A gap over ~0.3 V means one is off. Alert if either stays above 15.5 V for 2 min (cold AGM charging already reached 15.45 V at 28°F). While the car is off, only the adapter is asked (every 30 s, then every 5 min), so no modules are woken.")
                     }
                 }
-
-                if !model.useMock { probeSection(model) }
 
                 Section {
                     ForEach(model.catalog.pids) { pid in
@@ -136,70 +153,10 @@ struct DeviceView: View {
             .listSectionSpacing(DS.Space.xl)
             .tint(Palette.accent)
             .navigationTitle("Device")
+            .navigationDestination(for: Route.self) { _ in BatteryHealthView() }
             .task { await model.refreshDrives() }
             .refreshable { await model.refreshDrives() }
         }
-    }
-
-    @ViewBuilder
-    private func probeSection(_ model: AppModel) -> some View {
-        Section {
-            switch model.probeStatus {
-            case .requested:
-                row("Status", "Starting")
-            case .running(let done, let total, let label):
-                ProgressView(value: Double(done), total: Double(max(total, 1))) {
-                    Text("Reading \(label)").font(DS.Typo.body)
-                }
-                Button("Stop", role: .destructive) { model.cancelBatteryProbe() }
-            case .refused(let why):
-                Text(why).font(DS.Typo.caption).foregroundStyle(Palette.warn)
-            case .finished(let r, let file):
-                probeSummary(r)
-                if file == nil {
-                    Text("The report couldn't be saved.").font(DS.Typo.caption).foregroundStyle(Palette.warn)
-                }
-            case .idle:
-                EmptyView()
-            }
-            if !model.probeStatus.isBusy {
-                Toggle("Also scan unlisted battery IDs", isOn: $probeSweep)
-                Button("Run battery test") { model.startBatteryProbe(sweep: probeSweep) }
-                    .disabled(!model.canProbeBattery)
-            }
-            ForEach(model.probeReports.prefix(10), id: \.self) { url in
-                ShareLink(item: url) {
-                    Label(url.lastPathComponent, systemImage: "square.and.arrow.up").font(DS.Typo.body)
-                }
-            }
-        } header: {
-            Text("Battery test")
-        } footer: {
-            Text("Car on, in Park. Asks the battery module for cell voltages, temperatures, capacity and stored fault codes. It only reads: nothing is cleared or changed. Live data pauses until it finishes, and it stops if the car moves. Values are unverified. Reports contain no location or VIN.")
-        }
-    }
-
-    @ViewBuilder
-    private func probeSummary(_ r: BatteryProbeReport) -> some View {
-        if let why = r.stoppedEarly {
-            Text("Stopped early: \(why)").font(DS.Typo.caption).foregroundStyle(Palette.warn)
-        }
-        row("Cells answering", "\(r.cells.count)")
-        if let s = r.spreadMV, let h = r.highest, let l = r.lowest {
-            row("Cell spread", "\(Fmt.num(s)) mV · high #\(h.number) · low #\(l.number)")
-        }
-        if let m = r.repeatabilityMV { row("Change between passes", "\(Fmt.num(m)) mV") }
-        if let sum = r.cellSumV, let p = r.packV { row("Cell sum · pack", "\(Fmt.num(sum, 1)) · \(Fmt.num(p, 1)) V") }
-        if let lo = r.moduleTempsC.min(), let hi = r.moduleTempsC.max() {
-            row("Module temps", "\(r.moduleTempsC.count) · \(Fmt.num(lo * 9 / 5 + 32)) to \(Fmt.num(hi * 9 / 5 + 32)) °F")
-        }
-        if let c = r.capacityKWh { row("Capacity (car's estimate)", "\(Fmt.num(c, 1)) kWh") }
-        if let codes = r.faultCodes {
-            row("Battery fault codes", codes.isEmpty ? "None" : codes.map(\.code).joined(separator: ", "))
-        } else {
-            row("Battery fault codes", "Not readable")
-        }
-        if r.sweepAnswered > 0 { row("Unlisted IDs answering", "\(r.sweepAnswered)") }
     }
 
     @ViewBuilder
