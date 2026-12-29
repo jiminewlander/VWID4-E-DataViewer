@@ -2,7 +2,8 @@ import Foundation
 import ID4Core
 
 /// Talks ELM/STN over the transport: init, ECU selection (cached), UDS 0x22 reads. Read-only by design:
-/// the only non-0x22 service ever sent is 10 03 (extended session) for ECUs that require it.
+/// the only other services ever sent are 10 03 (extended session) for ECUs that require it, and 19 02/04/06 (read
+/// stored fault codes) from the user-started battery probe, which is gated by `UDSReadOnly`.
 actor ELMSession {
     private let transport: OBDLinkTransport
     private let catalog: PIDCatalog
@@ -65,6 +66,33 @@ actor ELMSession {
     /// Adapter-only query (e.g. STSLLT), for the session log. Never touches the bus; errors ignored.
     func adapterQuery(_ cmd: String) async {
         _ = try? await transport.send(cmd)
+    }
+
+    /// One battery-probe request: payload bytes after the positive-response echo.
+    func probe(_ step: BatteryProbeStep) async throws -> [UInt8] {
+        guard UDSReadOnly.allows(step.command), UDSReadOnly.allows(step.request) else {
+            throw ELMError.unexpectedResponse("blocked, not a read: \(step.command)")
+        }
+        try await select(ecuKey: step.ecu)
+        do {
+            do {
+                let raw = try await transport.send(step.command, timeout: 4)
+                return try ELMResponseParser.probePayload(raw: raw, step: step)
+            } catch ELMError.unexpectedResponse {
+                // Longer than one frame after all, or only a "response pending" came back: ask again and
+                // let the adapter wait out its own timeout.
+                let raw = try await transport.send(step.request, timeout: 4)
+                return try ELMResponseParser.probePayload(raw: raw, step: step)
+            }
+        } catch let e as ELMError {
+            switch e {
+            case .noData, .negativeResponse, .unexpectedResponse: break
+            default:
+                currentECU = nil
+                adapterState = nil
+            }
+            throw e
+        }
     }
 
     /// Returns the decoded value and the raw reply (for the session log).
