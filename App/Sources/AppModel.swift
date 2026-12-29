@@ -63,6 +63,10 @@ final class AppModel {
         .appendingPathComponent("drive-book.json")
     private(set) var sessionLogs: [SessionLog.File] = []
 
+    // MARK: Battery probe (user-started, parked; reports in Documents/battery-probes)
+    private(set) var probeStatus: BatteryProbeStatus = .idle
+    private(set) var probeReports: [URL] = []
+
     // MARK: Charging (sessions persisted next to the drive book; mock mode gets a scratch copy)
     private(set) var chargeBook = ChargeBook()
     private(set) var chargeTracker = ChargeTracker()
@@ -157,6 +161,7 @@ final class AppModel {
         } else {
             let obd = OBDVehicleDataSource(catalog: catalog)
             obd.onStats = { [weak self] s in Task { @MainActor in self?.statsChanged(s) } }
+            obd.onProbe = { [weak self] s in Task { @MainActor in self?.probeChanged(s) } }
             src = obd
         }
         source = src
@@ -197,6 +202,21 @@ final class AppModel {
         chargeModeSent = false
         await logger.endDrive()
         await liveActivity.end()
+    }
+
+    /// Needs a live, awake car; the poll loop re-checks that it is parked before and during the run.
+    var canProbeBattery: Bool { isStreaming && !useMock && !stats.carAsleep && !probeStatus.isBusy }
+
+    func startBatteryProbe(sweep: Bool) {
+        guard canProbeBattery else { return }
+        (source as? OBDVehicleDataSource)?.requestBatteryProbe(sweep: sweep)
+    }
+
+    func cancelBatteryProbe() { (source as? OBDVehicleDataSource)?.cancelBatteryProbe() }
+
+    private func probeChanged(_ s: BatteryProbeStatus) {
+        probeStatus = s
+        if case .finished = s { probeReports = ProbeReports.list() }
     }
 
     private func statsChanged(_ s: PollStats) {
@@ -408,6 +428,7 @@ final class AppModel {
     func refreshDrives() async {
         drives = await logger.drives()
         sessionLogs = SessionLog.list(in: SessionLogs.directory)
+        probeReports = ProbeReports.list()
         driveHistoryURL = writeDriveHistory()
         chargeHistoryURL = writeChargeHistory()
     }

@@ -31,6 +31,52 @@ struct PollStats: Sendable, Equatable {
     var carAsleep = false
 }
 
+/// Progress of the user-started battery probe, for the Device screen.
+enum BatteryProbeStatus: Sendable, Equatable {
+    case idle
+    case requested
+    case running(done: Int, total: Int, label: String)
+    /// `file` is nil if the report could not be written.
+    case finished(BatteryProbeReport, file: URL?)
+    case refused(String)
+
+    var isBusy: Bool {
+        switch self {
+        case .requested, .running: true
+        case .idle, .finished, .refused: false
+        }
+    }
+}
+
+/// Probe reports live apart from the raw session logs: no GPS in them, and never pruned.
+enum ProbeReports {
+    static var directory: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("battery-probes", isDirectory: true)
+    }
+
+    static func save(_ report: BatteryProbeReport, appInfo: String) -> URL? {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let url = directory.appendingPathComponent("battery-probe-\(f.string(from: report.startedAt)).csv")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(report.csv(appInfo: appInfo).utf8).write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    /// Newest first.
+    static func list() -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "csv" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+}
+
 enum SessionLogs {
     static var directory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -51,6 +97,7 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     let name = "OBDLink CX"
     let catalog: PIDCatalog
     var onStats: (@Sendable (PollStats) -> Void)?
+    var onProbe: (@Sendable (BatteryProbeStatus) -> Void)?
 
     private let transport = OBDLinkTransport()
     private let lock = NSLock()
@@ -64,6 +111,9 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     private var lastBusProbe: Date?
     /// Charge session in progress: sparse polling (see PollScheduler.setChargeMode).
     private var chargeMode = false
+    /// Battery probe asked for by the user, picked up by the poll loop. The value is "include the sweep".
+    private var probeRequest: Bool?
+    private var probeCancelled = false
 
     init(catalog: PIDCatalog) {
         self.catalog = catalog
@@ -145,6 +195,18 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     /// Set by the app when a charge / parked-conditioning session starts or ends.
     func setChargeMode(_ on: Bool) { lock.withLock { chargeMode = on } }
 
+    /// Run the battery probe once, between polls. Only does something while a session is streaming.
+    func requestBatteryProbe(sweep: Bool) {
+        lock.withLock { probeRequest = sweep; probeCancelled = false }
+        onProbe?(.requested)
+    }
+
+    func cancelBatteryProbe() { lock.withLock { probeCancelled = true } }
+
+    private func takeProbeRequest() -> Bool? {
+        lock.withLock { let r = probeRequest; probeRequest = nil; return r }
+    }
+
     /// Manual Reconnect: forget the remembered adapter and scan fresh.
     func forgetAdapter() { transport.forgetRememberedAdapter() }
 
@@ -189,6 +251,7 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
                 why = "BLE link dropped (adapter asleep or out of range)"
             }
             log.record(.info, "session ended: \(why)")
+            if takeProbeRequest() != nil { onProbe?(.refused("The adapter disconnected before the test started.")) }
             throw error
         }
     }
@@ -304,6 +367,18 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
         }
 
         while !Task.isCancelled {
+            if let sweep = takeProbeRequest() {
+                if wake != nil {
+                    onProbe?(.refused("The car is off. Turn it on, stay in Park, and try again."))
+                } else {
+                    try await runBatteryProbe(session: session, log: log, sweep: sweep)
+                    busWatch.reset()
+                    // Polling was paused: restart the throughput window so it doesn't average in the gap.
+                    windowStart = Date(); windowCount = 0; latencySum = 0
+                }
+                continue
+            }
+
             if var w = wake {
                 // 30 s probes for the first 10 min (quick errands), then every 5 min so the CX can idle.
                 let interval: TimeInterval = Date().timeIntervalSince(asleepSince) < 600 ? CarPower.voltageInterval : 300
@@ -411,5 +486,73 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
             }
         }
         throw CancellationError()
+    }
+
+    // MARK: Battery probe (user-started, parked, read-only)
+
+    /// Reads the parked check fresh from the car, never from cached samples.
+    private func probeRefusal(session: ELMSession) async throws -> String? {
+        func read(_ field: TelemetryField) async throws -> Result<Double, ELMError> {
+            guard let pid = catalog.enabledPIDs.first(where: { $0.field == field }) else { return .failure(.noData) }
+            do { return .success(try await session.read(pid).value) } catch let e as ELMError {
+                if e == .notConnected { throw e }
+                return .failure(e)
+            }
+        }
+        let speed: ProbeParkedCheck.Speed
+        switch try await read(.speedKph) {
+        case .success(let v): speed = .kph(v)
+        case .failure(.notAvailable): speed = .notAvailable
+        case .failure(let e): speed = .failed(e.description)
+        }
+        guard speed != .kph(0) else { return nil }
+        return ProbeParkedCheck.refusal(speed: speed, mode: try? await read(.carMode).get())
+    }
+
+    /// Runs the plan and always saves what was read, even if the link drops halfway. Rethrows only errors
+    /// that end the session anyway.
+    private func runBatteryProbe(session: ELMSession, log: SessionLog, sweep: Bool) async throws {
+        let steps = BatteryProbePlan.core + (sweep ? BatteryProbePlan.sweep : [])
+        var report = BatteryProbeReport(startedAt: Date())
+        var silent = 0
+
+        func finish(_ early: String?) {
+            report.stoppedEarly = early
+            log.record(.info, "battery probe ended: \(early ?? "complete"), \(report.results.count)/\(steps.count) requests")
+            log.flush()
+            guard !report.results.isEmpty else {
+                onProbe?(.refused(early ?? "Nothing was read."))
+                return
+            }
+            let file = ProbeReports.save(report, appInfo: "catalog v\(catalog.version)")
+            onProbe?(.finished(report, file: file))
+        }
+
+        log.record(.info, "battery probe: \(steps.count) read-only requests, normal polling paused")
+        do {
+            for (i, step) in steps.enumerated() {
+                try Task.checkCancellation()
+                if lock.withLock({ probeCancelled }) { return finish("stopped by you") }
+                if i % 20 == 0 {
+                    if let why = try await probeRefusal(session: session) { return finish(why) }
+                    onProbe?(.running(done: i, total: steps.count, label: step.label))
+                }
+                do {
+                    let payload = try await session.probe(step)
+                    report.results.append(.init(step: step, at: Date(), outcome: .answered(payload)))
+                    silent = 0
+                } catch let e as ELMError {
+                    if e == .notConnected { throw e }
+                    report.results.append(.init(step: step, at: Date(), outcome: .failed(e.description)))
+                    silent = BusSleepWatch.outcome(for: e) == .silent ? silent + 1 : 0
+                    // A refusal (NRC) is an answer. Silence means the car went to sleep or the adapter is stuck.
+                    if silent >= CarPower.silentReadsToSleep { return finish("the car stopped answering") }
+                }
+            }
+            finish(nil)
+        } catch {
+            finish(error is CancellationError ? "stopped" : "the adapter disconnected")
+            throw error
+        }
     }
 }

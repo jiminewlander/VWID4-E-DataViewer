@@ -36,6 +36,7 @@ Packages/ID4Core/           pure Swift, unit-tested, no UIKit/CoreBluetooth
   Telemetry.swift           TelemetrySample, ConnectionState, VehicleDataSource protocol
   PIDCatalog.swift          ECU addressing + DID decoders, loaded from JSON
   Resources/meb_catalog.json   MEB DIDs (ALL UNVERIFIED)
+  BatteryProbe.swift        user-started battery health probe: request plan, read-only gate, report
   SessionLog.swift          raw adapter traffic log, one file per connection
   ELMProtocol.swift         AT command builder + ELM/ISO-TP response parser
   PollScheduler.swift       per-DID rates, ECU grouping to minimise header switches
@@ -92,7 +93,8 @@ The CX is single-client BLE, so ABRP can't read it while this app is connected. 
 - ECUs (catalog v2): BMS `17FC007B` (V, A, SoC, temps, speed), gateway `17FC0076` (odometer, HV aux power), DC-DC `17FC00B9` (12 V), Climatronic 11-bit `746/7B0` (outside temp).
 - **Raw logs:** every connection writes `Documents/obd-logs/obd-session-*.log` (TX/RX/STALE/TIMEOUT/OK/ERR lines). Share from Device → Raw OBD logs, or grab them in the Files app.
 - Device → Poll catalog shows per-DID last value, ok/err counts and the last error (`NRC 0x31 requestOutOfRange` = ECU doesn't know the DID, `No data` = nothing answered on that header, `Timeout` = adapter never sent a prompt).
-- **Read-only.** Only service 0x22 (and 0x10 03 where an ECU requires it) is ever sent.
+- **Read-only.** Only service 0x22 (and 0x10 03 where an ECU requires it) is ever sent, plus 0x19 02 (list stored fault codes) during the battery test. It never clears codes, writes, or asks for security access.
+- **Battery test** (Device → Battery test, car on and in Park): one-shot read of per-cell voltages, module temperatures, capacity, BMS software version and fault codes, with an optional sweep of unlisted BMS DIDs. Plan and decoders in `ID4Core/BatteryProbe.swift`, all unverified. Reports go to `Documents/battery-probes/*.csv` (raw hex + decoded, no GPS, no VIN).
 - Every DID in `meb_catalog.json` is `verified: false`. Sources: evDash `CarVWID3.cpp`, WiCAN `ev_meb.json`, and the community "VW MEB UDS PIDs list". Validate SoC, V, A and temps against the car's display before trusting the numbers.
 
 ## Not in v1
