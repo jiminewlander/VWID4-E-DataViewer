@@ -2,7 +2,7 @@ import Foundation
 import ID4Core
 
 /// Talks ELM/STN over the transport: init, ECU selection (cached), UDS 0x22 reads. Read-only by design:
-/// the only other services ever sent are 10 03 (extended session) for ECUs that require it, and 19 02 (list
+/// the only other services ever sent are 10 03 (extended session) for ECUs that require it, and 19 02/04/06 (read
 /// stored fault codes) from the user-started battery probe, which is gated by `UDSReadOnly`.
 actor ELMSession {
     private let transport: OBDLinkTransport

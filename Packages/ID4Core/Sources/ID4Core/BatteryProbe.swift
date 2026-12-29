@@ -4,8 +4,8 @@ import Foundation
 /// capacity and stored fault codes, and keeps every raw reply. It exists to learn what the 2023 ID.4
 /// actually answers before any health screen is designed, so ALL decoders here are unverified.
 ///
-/// Read-only by construction: only 0x22 (ReadDataByIdentifier) and 0x19 0x02 (ReadDTCInformation by status
-/// mask) can be sent. No clears (0x14), writes (0x2E), routines (0x31), sessions (0x10) or security (0x27).
+/// Read-only by construction: only 0x22 (ReadDataByIdentifier) and 0x19 02/04/06 (ReadDTCInformation: list,
+/// snapshot, extended data) can be sent. No clears (0x14), writes (0x2E), routines (0x31), sessions (0x10) or security (0x27).
 ///
 /// DID sources: spot2000 "VW MEB UDS PIDs list" v164, evDash CarVWID3, jolt meb.js, OBDb Volkswagen-ID.4.
 /// None of them lists a BMS state-of-health DID, hence the optional sweep of the unlisted neighbours.
@@ -17,6 +17,7 @@ public enum UDSReadOnly {
         guard c.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
         if c.hasPrefix("22") { return c.count == 6 || c.count == 7 }
         if c.hasPrefix("1902") { return c.count == 6 }
+        if c.hasPrefix("1904") || c.hasPrefix("1906") { return c.count == 12 }   // + 3-byte DTC + record number
         return false
     }
 }
@@ -147,6 +148,17 @@ public enum BatteryProbePlan {
         snapshot(1) + cells(1) + snapshot(2) + cells(2) + snapshot(3) + temperatures + details
     }
 
+    /// What the module recorded with each stored code. VW extended data usually carries an occurrence count
+    /// and the odometer/time of the event; layout unverified on MEB, so these stay raw.
+    public static func faultDetails(_ codes: [DiagnosticTroubleCode]) -> [BatteryProbeStep] {
+        codes.prefix(8).flatMap { c in
+            [("Extended data", "1906"), ("Snapshot", "1904")].map { name, service in
+                BatteryProbeStep(group: .faults, label: "\(name) for \(c.code)", ecu: "bms",
+                                 request: service + String(format: "%06X", c.number) + "FF", decode: .raw)
+            }
+        }
+    }
+
     /// Unlisted DIDs next to the known pack values, raw only. No public source names a state-of-health DID,
     /// so if the car has one this is where it would show up.
     public static var sweep: [BatteryProbeStep] {
@@ -178,8 +190,12 @@ public enum ProbeParkedCheck {
 }
 
 public struct DiagnosticTroubleCode: Sendable, Hashable {
-    /// SAE form with the failure-type byte, e.g. "P0AA6-1A".
-    public var code: String
+    /// The 3-byte number exactly as the module sends it. VW modules use internal numbers here, and a tester
+    /// looks the P-code up in VW's data (VCDS scans: 4713 is U0121, 5523 is P1570). So the SAE bit layout
+    /// must NOT be applied: the car's 00A624 (2026-12-29) would wrongly read as P00A6, an intake air sensor.
+    public var number: Int
+    /// e.g. "42532 (00A624)", the form a VCDS/ODIS printout can be matched against.
+    public var code: String { "\(number) (\(String(format: "%06X", number)))" }
     public var status: UInt8
     public var failingNow: Bool { status & 0x01 != 0 }
     public var pending: Bool { status & 0x04 != 0 }
@@ -189,25 +205,24 @@ public struct DiagnosticTroubleCode: Sendable, Hashable {
     public static func parse(_ payload: [UInt8]) -> [DiagnosticTroubleCode]? {
         guard !payload.isEmpty, (payload.count - 1) % 4 == 0 else { return nil }
         return stride(from: 1, to: payload.count, by: 4).map { i in
-            let hi = payload[i]
-            let letter = ["P", "C", "B", "U"][Int(hi >> 6)]
-            return DiagnosticTroubleCode(
-                code: letter + String(format: "%02X%02X-%02X", hi & 0x3F, payload[i + 1], payload[i + 2]),
+            DiagnosticTroubleCode(
+                number: Int(payload[i]) << 16 | Int(payload[i + 1]) << 8 | Int(payload[i + 2]),
                 status: payload[i + 3])
         }
     }
 }
 
 public extension ELMResponseParser {
-    /// Data bytes after the positive-response echo of a probe request (62 DID, or 59 02).
+    /// Data bytes after the positive-response echo of a probe request (62 DID, or 59 + sub-function).
     static func probePayload(raw: String, step: BatteryProbeStep) throws -> [UInt8] {
         if let did = step.did { return try readDIDPayload(raw: raw, did: did) }
+        let sub = try hexBytes(step.request).dropFirst().first
         for msg in try messages(from: raw).reversed() {
             if msg.count >= 3, msg[0] == 0x7F {
                 if msg[2] == 0x78 { continue }
                 throw ELMError.negativeResponse(service: msg[1], nrc: msg[2])
             }
-            if msg.count >= 3, msg[0] == 0x59, msg[1] == 0x02 { return Array(msg.dropFirst(2)) }
+            if msg.count >= 3, msg[0] == 0x59, msg[1] == sub { return Array(msg.dropFirst(2)) }
         }
         throw ELMError.unexpectedResponse(raw)
     }
@@ -305,7 +320,7 @@ public struct BatteryProbeReport: Sendable, Equatable {
 
     /// nil = the module didn't answer or the reply made no sense, which is NOT the same as "no faults".
     public var faultCodes: [DiagnosticTroubleCode]? {
-        results.last { $0.step.group == .faults }?.payload.flatMap(DiagnosticTroubleCode.parse)
+        results.last { $0.step.decode == .dtcs }?.payload.flatMap(DiagnosticTroubleCode.parse)
     }
 
     public var sweepAnswered: Int { results.filter { $0.step.group == .sweep && $0.payload != nil }.count }

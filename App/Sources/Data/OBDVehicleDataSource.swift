@@ -512,7 +512,7 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
     /// Runs the plan and always saves what was read, even if the link drops halfway. Rethrows only errors
     /// that end the session anyway.
     private func runBatteryProbe(session: ELMSession, log: SessionLog, sweep: Bool) async throws {
-        let steps = BatteryProbePlan.core + (sweep ? BatteryProbePlan.sweep : [])
+        var steps = BatteryProbePlan.core + (sweep ? BatteryProbePlan.sweep : [])
         var report = BatteryProbeReport(startedAt: Date())
         var silent = 0
 
@@ -530,7 +530,10 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
 
         log.record(.info, "battery probe: \(steps.count) read-only requests, normal polling paused")
         do {
-            for (i, step) in steps.enumerated() {
+            var i = 0
+            while i < steps.count {
+                let step = steps[i]
+                defer { i += 1 }
                 try Task.checkCancellation()
                 if lock.withLock({ probeCancelled }) { return finish("stopped by you") }
                 if i % 20 == 0 {
@@ -541,6 +544,9 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
                     let payload = try await session.probe(step)
                     report.results.append(.init(step: step, at: Date(), outcome: .answered(payload)))
                     silent = 0
+                    if step.decode == .dtcs, let codes = DiagnosticTroubleCode.parse(payload) {
+                        steps.insert(contentsOf: BatteryProbePlan.faultDetails(codes), at: i + 1)
+                    }
                 } catch let e as ELMError {
                     if e == .notConnected { throw e }
                     report.results.append(.init(step: step, at: Date(), outcome: .failed(e.description)))
