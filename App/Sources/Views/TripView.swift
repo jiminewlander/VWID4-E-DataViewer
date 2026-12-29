@@ -46,9 +46,11 @@ struct TripView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Cruise speed").dsLabel()
                             Picker("Cruise speed", selection: $cruiseMph) {
-                                ForEach([55.0, 60, 65, 70, 75, 80], id: \.self) { Text("\(Int($0))").tag($0) }
+                                ForEach([25.0, 35, 45, 55, 60, 65, 70, 75, 80], id: \.self) { Text("\(Int($0))").tag($0) }
                             }
                             .pickerStyle(.segmented)
+                            Text("In town, pick your average while moving: about 25 mph on city streets.")
+                                .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
                         }
                         LabeledSlider(title: "Outside", value: $outsideF, range: -10...110, step: 1, unit: "°F")
                         LabeledSlider(title: "Headwind (− = tailwind)", value: $headwindMph, range: -30...30, step: 1, unit: "mph")

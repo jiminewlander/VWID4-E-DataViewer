@@ -18,6 +18,14 @@ public struct VehicleParams: Sendable, Equatable, Codable {
     /// 0.5 kW gives +2.5% / -1.2%, 0.4 kW +0.9% / -2.7%. 0.7 was the Dec 16 fit to 5 drives.
     /// Not separable from etaDrive on this data (0.92 fits 2AB8 about as well).
     public var drivetrainLossKW = 0.50
+    /// Stop-and-go: battery energy lost to braking and speed swings on top of steady cruise, Wh/mi, against average
+    /// moving speed. Measured 2026-12-29 from the speed traces of 27 drives in 2-mile windows with hills removed:
+    /// flat at ~48 below 45 mph, ~8 above 58 mph. Fitted to the commute alone it was 43 and to the other drives 53.
+    /// Without it, the model read 24% low over those drives.
+    public var stopGoTownWhPerMi = 48.0
+    public var stopGoFreewayWhPerMi = 8.0
+    public var stopGoTownMaxMph = 45.0
+    public var stopGoFreewayMinMph = 60.0
     /// Cold-pack drive penalty: alpha x (ref - packC), capped. Car drives vs the refit model:
     /// pack 6C +4%, pack 2.5C (warm car, uphill) 0%, pack 1.5C (cold-soaked, downhill, regen capped) +15%.
     /// So the big hit is cold-soak + regen cap, not pack temp alone; keep a mild slope until a route model
@@ -27,9 +35,14 @@ public struct VehicleParams: Sendable, Equatable, Codable {
     public var batteryPenaltyMax = 0.35
 
     public init() {}
+
+    func stopGoWhPerMi(mph: Double) -> Double {
+        let x = (mph - stopGoTownMaxMph) / max(stopGoFreewayMinMph - stopGoTownMaxMph, 1)
+        return stopGoTownWhPerMi + (stopGoFreewayWhPerMi - stopGoTownWhPerMi) * min(max(x, 0), 1)
+    }
 }
 
-/// Steady-cruise physics model: aero (live air density, wind), rolling, cold-battery penalty,
+/// Steady-cruise physics model plus a measured stop-and-go loss: aero (live air density, wind), rolling, cold-battery penalty,
 /// HVAC and aux as time-based loads. SI internally; TripInput/TripEstimate stay in US units.
 /// No grade yet (needs a route), so uncertainty is wider than the doc's target.
 public struct PhysicsTripEstimator: TripEstimator {
@@ -62,13 +75,15 @@ public struct PhysicsTripEstimator: TripEstimator {
         let driveWind = fWind * distM / p.etaDrive / jPerKWh + moving
         let wind = driveWind - driveStill
 
+        let stopGo = p.stopGoWhPerMi(mph: mph) * max(i.distanceMi, 0) / 1000
+
         let battC = Units.fToC(i.batteryTempF ?? i.outsideTempF)
-        let cold = driveWind * min(p.batteryAlphaPerC * max(0, p.batteryRefC - battC), p.batteryPenaltyMax)
+        let cold = (driveWind + stopGo) * min(p.batteryAlphaPerC * max(0, p.batteryRefC - battC), p.batteryPenaltyMax)
         // hvacKW is cabin-only (live: 0364 minus battery heater and base; fallback: CabinClimate UA model),
         // so it doesn't double-count auxKW.
         let hvac = i.hvacOn ? max(i.hvacKW, 0) * hours : 0
         let aux = p.auxKW * hours
-        let total = driveStill + wind + cold + hvac + aux
+        let total = driveStill + stopGo + wind + cold + hvac + aux
 
         let startKWh = i.startSoCPercent / 100 * i.usableKWh
         let arrival = (startKWh - total) / i.usableKWh * 100
@@ -82,6 +97,7 @@ public struct PhysicsTripEstimator: TripEstimator {
             durationHours: hours,
             breakdown: [
                 .init(label: "Driving (still air)", kWh: driveStill, kind: .driving),
+                .init(label: "Stop-and-go", kWh: stopGo, kind: .driving),
                 .init(label: "Wind", kWh: wind, kind: .wind),
                 .init(label: "Cold battery", kWh: cold, kind: .coldBattery),
                 .init(label: "Cabin HVAC", kWh: hvac, kind: .climate),
