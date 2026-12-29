@@ -188,6 +188,11 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
         lock.withLock { currentLog }?.record(.gps, fix.logLine)
     }
 
+    /// App prediction into the current session log (no-op between sessions).
+    func recordPrediction(_ line: String) {
+        lock.withLock { currentLog }?.record(.pred, line)
+    }
+
     /// App came to the foreground: if polling is paused for a sleeping car, re-check the 12 V now
     /// instead of waiting out the probe interval.
     func nudge() { lock.withLock { nudged = true } }

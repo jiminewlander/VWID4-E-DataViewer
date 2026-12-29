@@ -90,6 +90,8 @@ final class AppModel {
     private(set) var activeTrip: TripPlan?
     /// Projection snapshotted at trip start + actual SoC trace, for the trip energy chart.
     private(set) var tripTracker: TripTracker?
+    /// Logs predictions next to the raw data, so real drives can score them.
+    @ObservationIgnored private var predictions = PredictionRecorder()
 
     let catalog: PIDCatalog
     let tripEstimator: any TripEstimator = PhysicsTripEstimator()
@@ -312,6 +314,7 @@ final class AppModel {
             if book.needsNewDrive(at: s.timestamp) {
                 if book.current != nil { energy.resetDrive() }
                 book.beginDrive(at: s.timestamp)
+                predictions.rearm()
                 await logger.endDrive()   // one CSV per drive
             }
             energy.ingest(s)
@@ -324,6 +327,7 @@ final class AppModel {
                             driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
                             socPercent: latest[.socPercent], at: latest.timestamp)
         displayRangeMi = rangeSmoother.update(energy.projectedRangeMi(), at: s.timestamp)
+        if !charging { logPredictions() }
         abrpTick(at: s.timestamp)
         liveActivity.update(liveActivityState())
         if let v = s[.adapterVoltage] { adapterVoltWatch.update(v, at: s.timestamp) }
@@ -340,7 +344,10 @@ final class AppModel {
         connection = st
         if wasStreaming && !isStreaming { saveBook(force: true); saveChargeBook(force: true) }
         expireStaleCharge()
-        if isStreaming && !wasStreaming { liveActivity.resetDismissal() }
+        if isStreaming && !wasStreaming {
+            liveActivity.resetDismissal()
+            predictions.rearm()   // new log file, or the car woke up for another drive
+        }
         if isStreaming && !useMock { gps.start() } else { gps.stop() }
         liveActivity.update(liveActivityState(), force: true)
         autoStartLiveActivityIfNeeded()
@@ -394,6 +401,7 @@ final class AppModel {
                        driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
                             socPercent: latest[.socPercent], at: latest.timestamp)
         tripTracker = tracker
+        predictions.tripChanged()
         if !liveActivity.isActive { startLiveActivity() }
         liveActivity.update(liveActivityState(), force: true)
     }
@@ -415,6 +423,7 @@ final class AppModel {
     }
 
     func endTrip() {
+        if let t = tripTracker { (source as? OBDVehicleDataSource)?.recordPrediction(PredictionRecorder.tripEndLine(t)) }
         activeTrip = nil
         tripTracker = nil
         liveActivity.update(liveActivityState(), force: true)
@@ -712,6 +721,28 @@ final class AppModel {
         } else {
             weatherStatus = weather == nil ? "Weather unavailable (offline). Using altitude default." : "Weather refresh failed"
         }
+    }
+
+    // MARK: Prediction log
+
+    private func logPredictions() {
+        guard let obd = source as? OBDVehicleDataSource else { return }   // mock drives aren't evidence
+        let lines = predictions.update(
+            .init(energy: energy, shownRangeMi: displayRangeMi), trip: tripTracker,
+            arrivalSoC: tripTracker.map { $0.liveArrivalSoC(estimator: tripEstimator, overrides: liveOverrides(for: $0.input)) },
+            input: untouchedTripInput(), estimator: tripEstimator)
+        lines.forEach(obd.recordPrediction)
+    }
+
+    /// The Trip screen's inputs as it fills them in by itself: forecast temp and wind (heading "Any"), live
+    /// cabin draw. Same rules as TripView.applyWeather/useLiveHvac. Distance and speed are up to the caller.
+    private func untouchedTripInput() -> TripInput {
+        let wx = tripWeather(hours: 0.5)
+        let tempC = wx?.temperatureC ?? latest[.outsideTempC] ?? 15
+        let kw = liveHvacKW ?? CabinClimate().steadyStateKW(outsideC: tempC, solarFraction: wx?.solarFraction ?? 0)
+        return tripInput(distanceMi: 1, cruiseMph: 65, outsideTempF: Units.cToF(tempC), headwindMph: 0,
+                         hvacKW: kw, hvacOn: kw >= 0.1,
+                         undirectedWindMph: (wx?.roadWindMps ?? 0) / Units.mpsPerMph)
     }
 
     /// Mean forecast over the next `hours` (trip ETA window), or nil without weather.

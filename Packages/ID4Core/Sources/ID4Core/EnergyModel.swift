@@ -197,11 +197,16 @@ public struct EnergyModel: Sendable {
 
     /// Remaining energy: the BMS's own energy-content reading (2AB8) while it's fresh, else dash SoC x usableKWh.
     public var remainingKWh: Double? {
-        if let e = latest[.energyContentKWh], e > 0, let at = energyContentAt,
-           latest.timestamp.timeIntervalSince(at) <= energyContentMaxAge {
-            return e
-        }
-        return latest[.socPercent].map { $0 / 100 * usableKWh }
+        freshEnergyContentKWh ?? latest[.socPercent].map { $0 / 100 * usableKWh }
+    }
+
+    /// `remainingKWh` is the car's own reading right now, not the SoC fallback.
+    public var remainingIsFromCar: Bool { freshEnergyContentKWh != nil }
+
+    private var freshEnergyContentKWh: Double? {
+        guard let e = latest[.energyContentKWh], e > 0, let at = energyContentAt,
+              latest.timestamp.timeIntervalSince(at) <= energyContentMaxAge else { return nil }
+        return e
     }
 
     public func projectedRangeMi(windowMi: Double = 30) -> Double? {
