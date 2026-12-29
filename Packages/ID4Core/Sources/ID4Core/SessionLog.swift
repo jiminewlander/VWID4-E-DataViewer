@@ -19,6 +19,7 @@ public final class SessionLog: @unchecked Sendable {
         case err = "ERR"         // per-DID error
         case info = "INFO"
         case gps = "GPS"         // phone location fix (lat/lon/alt/speed)
+        case pred = "PRED"       // what the app predicted (see PredictionRecorder)
     }
 
     public struct File: Identifiable, Hashable, Sendable {
