@@ -131,6 +131,9 @@ public enum BatteryProbePlan {
             BatteryProbeStep(group: .identity, label: "Hardware number", ecu: "bms", request: "22F191", decode: .ascii),
             // 0x0D = failing now | pending | confirmed. 0xFF would add every test that simply hasn't run.
             BatteryProbeStep(group: .faults, label: "Battery module fault codes", ecu: "bms", request: "19020D", decode: .dtcs),
+            // Gateway: the mileage a trend or a dealer conversation needs. Can't be filled in afterwards.
+            BatteryProbeStep(group: .snapshot, label: "Odometer", ecu: "gateway", request: "22295A",
+                             decode: .fields([ProbeField("odometer", u(0, 3, 1), "km", 1...2_000_000)]), singleFrame: true),
             BatteryProbeStep(group: .capacity, label: "Capacity (car's estimate)", ecu: "akku", request: "222AB2",
                              decode: .fields([ProbeField("capacity", u(0, 4, 1 / 1_310_770), "kWh", 20...120)])),
             BatteryProbeStep(group: .capacity, label: "Energy remaining", ecu: "akku", request: "222AB8",
@@ -200,6 +203,8 @@ public struct DiagnosticTroubleCode: Sendable, Hashable {
     public var failingNow: Bool { status & 0x01 != 0 }
     public var pending: Bool { status & 0x04 != 0 }
     public var confirmed: Bool { status & 0x08 != 0 }
+    /// The module asks for a warning light.
+    public var warningLight: Bool { status & 0x80 != 0 }
 
     /// Bytes after `59 02`: availability mask, then 4 bytes per code. nil if the length doesn't fit.
     public static func parse(_ payload: [UInt8]) -> [DiagnosticTroubleCode]? {

@@ -66,6 +66,10 @@ final class AppModel {
     // MARK: Battery probe (user-started, parked; reports in Documents/battery-probes)
     private(set) var probeStatus: BatteryProbeStatus = .idle
     private(set) var probeReports: [URL] = []
+    /// Built from every report in that folder, so tests from before the health screen count too.
+    private(set) var batteryHealth = BatteryHealth(readings: [])
+    /// `-demoBattery YES` at launch: made-up history for CI screenshots, never saved.
+    let batteryHealthIsDemo = UserDefaults.standard.bool(forKey: "demoBattery")
 
     // MARK: Charging (sessions persisted next to the drive book; mock mode gets a scratch copy)
     private(set) var chargeBook = ChargeBook()
@@ -216,7 +220,23 @@ final class AppModel {
 
     private func probeChanged(_ s: BatteryProbeStatus) {
         probeStatus = s
-        if case .finished = s { probeReports = ProbeReports.list() }
+        if case .finished(let report, let file) = s {
+            // A report that couldn't be saved still gets its verdict, until the next reload.
+            let unsaved = file == nil ? [BatteryReading(report)] : []
+            Task { await refreshBatteryHealth(adding: unsaved) }
+        }
+    }
+
+    func refreshBatteryHealth(adding extra: [BatteryReading] = []) async {
+        probeReports = ProbeReports.list()
+        let urls = probeReports, demo = batteryHealthIsDemo
+        batteryHealth = await Task.detached(priority: .userInitiated) {
+            if demo { return BatteryHealth(readings: BatteryProbeReport.demoHistory(endingAt: Date()).map(BatteryReading.init)) }
+            let saved = urls.compactMap { url in
+                (try? String(contentsOf: url, encoding: .utf8)).flatMap(BatteryProbeReport.init(csv:)).map(BatteryReading.init)
+            }
+            return BatteryHealth(readings: saved + extra)
+        }.value
     }
 
     private func statsChanged(_ s: PollStats) {
@@ -428,7 +448,7 @@ final class AppModel {
     func refreshDrives() async {
         drives = await logger.drives()
         sessionLogs = SessionLog.list(in: SessionLogs.directory)
-        probeReports = ProbeReports.list()
+        await refreshBatteryHealth()
         driveHistoryURL = writeDriveHistory()
         chargeHistoryURL = writeChargeHistory()
     }

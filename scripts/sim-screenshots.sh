@@ -55,6 +55,12 @@ for appearance in dark light; do
   sleep 10
   xcrun simctl io "$UDID" screenshot "$OUT/charge-$appearance.png"
   echo "shot charge-$appearance"
+  # Battery health with a made-up eight-month history.
+  xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+  xcrun simctl launch "$UDID" "$BUNDLE" -startTab device -demoBattery YES -appearance "$appearance" >/dev/null
+  sleep 10
+  xcrun simctl io "$UDID" screenshot "$OUT/battery-$appearance.png"
+  echo "shot battery-$appearance"
   # Trip energy chart: mock drive fast-forwarded 60 mi into a 98 mi trip.
   xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
   xcrun simctl launch "$UDID" "$BUNDLE" -startTab trip -demoTrip YES -appearance "$appearance" >/dev/null
