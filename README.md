@@ -21,7 +21,7 @@ cp Config/Local.xcconfig.example Config/Local.xcconfig
 
 Team ID: Xcode > Settings > Accounts > your Apple ID > Team (a free Personal Team works), or developer.apple.com/account > Membership details. `Config/Signing.xcconfig` includes it for both targets. **Don't pick the team in Signing & Capabilities**; if Xcode already shows your team there, leave it. If `git status` ever shows `project.pbxproj` modified, `git checkout -- ID4Energy.xcodeproj/project.pbxproj`.
 
-The project is generated from `project.yml`. After changing it (or adding/removing files), run `brew install xcodegen && xcodegen generate` and commit the result; CI fails if they drift.
+The project is generated from `project.yml`. After changing it (or adding/removing files), run `brew install xcodegen && xcodegen generate` and commit the result; CI fails if they drift. `scripts/match-xcode.sh` runs after each generate and applies the edits Xcode makes on opening the project. If Xcode still changes a line, add it there.
 
 ```sh
 swift test --package-path Packages/ID4Core   # core logic tests, no simulator needed
