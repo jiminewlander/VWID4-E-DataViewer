@@ -61,7 +61,7 @@
 		32D12E6EAFEE96D1B7CC7FF0 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		32FD236DD9376FDCA15CC308 /* OBDVehicleDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OBDVehicleDataSource.swift; sourceTree = "<group>"; };
 		3B970406F1965360C6AB00E9 /* TripEnergyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripEnergyView.swift; sourceTree = "<group>"; };
-		406B95A3C1EACB80C16C5187 /* ID4Widgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = ID4Widgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		406B95A3C1EACB80C16C5187 /* ID4Widgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ID4Widgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		48DD4C8319B56A961F025777 /* ELMSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ELMSession.swift; sourceTree = "<group>"; };
 		4B8B32453A6093822D6225C1 /* ID4EnergyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ID4EnergyApp.swift; sourceTree = "<group>"; };
 		4E921447353F35B4EEB1E54F /* LiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityController.swift; sourceTree = "<group>"; };
