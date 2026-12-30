@@ -132,6 +132,20 @@ final class PhysicsTripEstimatorTests: XCTestCase {
         }
     }
 
+    func testNetClimb() {
+        let flat = est.estimate(input(mph: 25))
+        XCTAssertNil(flat.breakdown.first { $0.kind == .climb }, "no destination, no line")
+        // 2150 kg x 9.81 x 55 m = 0.322 kWh: all of it going up, 90% back coming down.
+        for (m, kWh, label) in [(55.0, 0.322, "Climb"), (-55, -0.290, "Descent")] {
+            var i = input(mph: 25)
+            i.netClimbM = m
+            let e = est.estimate(i)
+            XCTAssertEqual(e.totalKWh - flat.totalKWh, kWh, accuracy: 0.001)
+            XCTAssertEqual(e.breakdown.first { $0.kind == .climb }?.label, label)
+            XCTAssertEqual(e.breakdown.map(\.kWh).reduce(0, +), e.totalKWh, accuracy: 1e-9)
+        }
+    }
+
     func testColdBatteryPenalty() {
         let warm = est.estimate(input(tempF: 68))
         let cold = est.estimate(input(tempF: 32))
@@ -251,6 +265,29 @@ final class WeatherServiceTests: XCTestCase {
     }
 
     static let t0 = Date(timeIntervalSince1970: 1797000000)
+
+    func testNetClimbLooksUpBothEndsRounded() async {
+        let c = Counter()
+        let svc = WeatherService(fetch: { r in
+            await c.add(r.url!.absoluteString)
+            return Self.ok("{\"elevation\":[1622.0,1674.5]}")
+        })
+        let climb = await svc.netClimbM(from: HeightPoint(latitude: 35.123456, longitude: -106.654321),
+                                        to: HeightPoint(latitude: 35.2, longitude: -106.5))
+        XCTAssertEqual(climb, 52.5)
+        let url = await c.urls.first?.removingPercentEncoding
+        XCTAssertEqual(url, "https://api.open-meteo.com/v1/elevation?latitude=35.123,35.200&longitude=-106.654,-106.500")
+    }
+
+    func testNetClimbIsNilWhenLookupFails() async {
+        let p = HeightPoint(latitude: 35, longitude: -106)
+        for body in ["{\"error\":true,\"reason\":\"x\"}", "{\"elevation\":[1622.0]}", "{\"elevation\":[1622.0,null]}"] {
+            let climb = await WeatherService(fetch: { _ in Self.ok(body) }).netClimbM(from: p, to: p)
+            XCTAssertNil(climb, body)
+        }
+        let offline = await WeatherService(fetch: { _ in throw URLError(.notConnectedToInternet) }).netClimbM(from: p, to: p)
+        XCTAssertNil(offline)
+    }
 
     func testCachesPerCellThenRefreshes() async {
         let c = Counter()

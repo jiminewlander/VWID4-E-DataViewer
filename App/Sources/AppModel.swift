@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import CoreLocation
+import MapKit
 import ID4Core
 
 @MainActor
@@ -391,6 +392,52 @@ final class AppModel {
         startLiveActivity()
     }
 
+    // MARK: Destination (route length from Apple Maps, height change from Open-Meteo)
+
+    private static let recentPlacesKey = "recentPlaces"
+    private(set) var recentPlaces: [TripPlace] = UserDefaults.standard.data(forKey: AppModel.recentPlacesKey)
+        .flatMap { try? JSONDecoder().decode([TripPlace].self, from: $0) } ?? []
+
+    /// Up to 5 matches, near the phone first. Empty = nothing found or offline.
+    func findPlaces(_ query: String) async -> [TripPlace] {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        if let fix = await location.current() {
+            request.region = MKCoordinateRegion(
+                center: CLLocationCoordinate2D(latitude: fix.latitude, longitude: fix.longitude),
+                latitudinalMeters: 80_000, longitudinalMeters: 80_000)
+        }
+        guard let found = try? await MKLocalSearch(request: request).start() else { return [] }
+        return found.mapItems.prefix(5).map { item in
+            let c = item.placemark.coordinate
+            return TripPlace(name: item.name ?? query, detail: item.placemark.title ?? "",
+                             latitude: c.latitude, longitude: c.longitude)
+        }
+    }
+
+    /// Driving distance and height change from here to `place`. nil = no route (offline, no location).
+    func planDestination(_ place: TripPlace) async -> TripDestination? {
+        let request = MKDirections.Request()
+        request.source = MKMapItem.forCurrentLocation()
+        request.destination = MKMapItem(placemark: MKPlacemark(
+            coordinate: CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)))
+        request.transportType = .automobile
+        guard let route = try? await MKDirections(request: request).calculate().routes.first,
+              route.polyline.pointCount > 1 else { return nil }
+        // Ends of the route itself: where the car really starts and stops, not the middle of a building.
+        let points = route.polyline.points()
+        let a = points[0].coordinate, b = points[route.polyline.pointCount - 1].coordinate
+        let climb = await weatherService.netClimbM(from: HeightPoint(latitude: a.latitude, longitude: a.longitude),
+                                                   to: HeightPoint(latitude: b.latitude, longitude: b.longitude))
+        remember(place)
+        return TripDestination(place: place, distanceMi: route.distance / Units.metersPerMile, netClimbM: climb)
+    }
+
+    private func remember(_ place: TripPlace) {
+        recentPlaces = Array(([place] + recentPlaces.filter { $0.id != place.id }).prefix(4))
+        UserDefaults.standard.set(try? JSONEncoder().encode(recentPlaces), forKey: Self.recentPlacesKey)
+    }
+
     /// Starts (or restarts) a tracked trip. Snapshots the projection now; the chart compares against it.
     func startTrip(_ plan: TripPlan) {
         var p = plan
@@ -675,21 +722,21 @@ final class AppModel {
 
     func tripEstimate(distanceMi: Double, cruiseMph: Double, outsideTempF: Double,
                       headwindMph: Double, hvacKW: Double, hvacOn: Bool,
-                      undirectedWindMph: Double = 0) -> TripEstimate {
+                      undirectedWindMph: Double = 0, netClimbM: Double = 0) -> TripEstimate {
         tripEstimator.estimate(tripInput(distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideTempF,
                                          headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn,
-                                         undirectedWindMph: undirectedWindMph))
+                                         undirectedWindMph: undirectedWindMph, netClimbM: netClimbM))
     }
 
     func tripInput(for p: TripPlan, distanceMi: Double) -> TripInput {
         tripInput(distanceMi: distanceMi, cruiseMph: p.cruiseMph, outsideTempF: p.outsideTempF,
                   headwindMph: p.headwindMph, hvacKW: p.hvacKW, hvacOn: p.hvacOn,
-                  undirectedWindMph: p.undirectedWindMph)
+                  undirectedWindMph: p.undirectedWindMph, netClimbM: p.netClimbM)
     }
 
     func tripInput(distanceMi: Double, cruiseMph: Double, outsideTempF: Double,
                    headwindMph: Double, hvacKW: Double, hvacOn: Bool,
-                   undirectedWindMph: Double = 0) -> TripInput {
+                   undirectedWindMph: Double = 0, netClimbM: Double = 0) -> TripInput {
         TripInput(
             distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideTempF,
             headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn,
@@ -697,7 +744,8 @@ final class AppModel {
             observedWhPerMi: energy.rollingWhPerMi(miles: 30),
             airDensityRatio: densityRatio(tempF: outsideTempF),
             undirectedWindMph: undirectedWindMph,
-            batteryTempF: latest[.packTempMinC].map(Units.cToF))
+            batteryTempF: latest[.packTempMinC].map(Units.cToF),
+            netClimbM: netClimbM)
     }
 
     // MARK: Weather
@@ -848,6 +896,22 @@ final class LocationFix: NSObject, CLLocationManagerDelegate {
     }
 }
 
+/// A search result or recent destination. Recents are kept on the phone only.
+struct TripPlace: Codable, Identifiable, Equatable, Sendable {
+    var id: String { "\(name)|\(latitude)|\(longitude)" }
+    var name: String
+    var detail: String
+    var latitude: Double
+    var longitude: Double
+}
+
+struct TripDestination: Equatable, Sendable {
+    var place: TripPlace
+    var distanceMi: Double
+    /// nil = the height lookup failed; the estimate then assumes flat.
+    var netClimbM: Double?
+}
+
 /// A trip the user asked to track live. Inputs mirror the Trip screen; progress comes from
 /// integrated drive distance, and survives `EnergyModel.resetDrive()` (reconnects) by tracking deltas.
 struct TripPlan: Equatable, Sendable {
@@ -859,11 +923,14 @@ struct TripPlan: Equatable, Sendable {
     var hvacOn: Bool
     /// Road-level wind with unknown direction (heading "Any"); see TripInput.
     var undirectedWindMph: Double = 0
+    /// Destination height minus start height; 0 without a destination.
+    var netClimbM: Double = 0
     private(set) var drivenMi: Double = 0
     private var lastDriveDistanceMi: Double?
 
     init(distanceMi: Double, cruiseMph: Double, outsideTempF: Double, headwindMph: Double,
-         hvacKW: Double, hvacOn: Bool, undirectedWindMph: Double = 0, drivenMi: Double = 0) {
+         hvacKW: Double, hvacOn: Bool, undirectedWindMph: Double = 0, netClimbM: Double = 0,
+         drivenMi: Double = 0) {
         self.drivenMi = drivenMi
         self.distanceMi = distanceMi
         self.cruiseMph = cruiseMph
@@ -872,6 +939,7 @@ struct TripPlan: Equatable, Sendable {
         self.hvacKW = hvacKW
         self.hvacOn = hvacOn
         self.undirectedWindMph = undirectedWindMph
+        self.netClimbM = netClimbM
     }
 
     var remainingMi: Double { max(distanceMi - drivenMi, 0) }

@@ -179,6 +179,30 @@ public enum OpenMeteo {
     }
 }
 
+/// A point to look up the height of, rounded to 0.001° (~100 m) so an exact address never leaves the phone.
+/// The height data is a 90 m grid, so nothing is lost.
+public struct HeightPoint: Sendable, Equatable {
+    public var latitude: Double
+    public var longitude: Double
+    public init(latitude: Double, longitude: Double) {
+        self.latitude = (latitude * 1000).rounded() / 1000
+        self.longitude = (longitude * 1000).rounded() / 1000
+    }
+}
+
+/// https://open-meteo.com/en/docs/elevation-api: Copernicus GLO-90 heights, up to 100 points per call.
+extension OpenMeteo {
+    struct Heights: Decodable { var elevation: [Double?] }
+
+    static func heightRequest(_ points: [HeightPoint], base: URL) -> URLRequest {
+        var c = URLComponents(url: base.appendingPathComponent("v1/elevation"), resolvingAgainstBaseURL: false)!
+        let list = { (v: [Double]) in v.map { String(format: "%.3f", $0) }.joined(separator: ",") }
+        c.queryItems = [.init(name: "latitude", value: list(points.map(\.latitude))),
+                        .init(name: "longitude", value: list(points.map(\.longitude)))]
+        return URLRequest(url: c.url!, timeoutInterval: 10)
+    }
+}
+
 // MARK: - NWS (US backup, no pressure)
 
 /// https://www.weather.gov/documentation/services-web-API — /points/{lat},{lon} → forecastHourly.
@@ -319,6 +343,15 @@ public actor WeatherService {
             return WeatherResult(forecast: c, isStale: true)
         }
         return nil
+    }
+
+    /// Height change from start to destination, m; nil if it can't be looked up. Both ends come from the same
+    /// map data, so its offset cancels (phone GPS height can be tens of metres off right after a start).
+    public func netClimbM(from a: HeightPoint, to b: HeightPoint) async -> Double? {
+        guard let data = try? await get(OpenMeteo.heightRequest([a, b], base: openMeteoBase)),
+              let h = try? JSONDecoder().decode(OpenMeteo.Heights.self, from: data).elevation,
+              h.count == 2, let start = h[0], let end = h[1] else { return nil }
+        return end - start
     }
 
     private func fetchOpenMeteo(_ cell: WeatherCell, _ t: Date) async -> WeatherForecast? {

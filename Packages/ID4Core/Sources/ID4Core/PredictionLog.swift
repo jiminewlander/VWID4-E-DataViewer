@@ -104,7 +104,7 @@ public struct PredictionRecorder: Sendable {
     static func tripLine(_ t: TripTracker) -> String {
         "trip dist=\(f(t.distanceMi, 1)) mph=\(f(t.input.cruiseMph, 0)) tdriven=\(f(t.drivenMi, 2)) "
             + "soc=\(f(t.startSoCPercent, 1)) pkwh=\(f(t.projection.totalKWh, 3)) pwhmi=\(f(t.projection.whPerMi, 1)) "
-            + "parr=\(f(t.projectedArrivalSoC, 1)) punc=\(f(t.projection.uncertaintyPercent, 1)) " + inputs(t.input)
+            + "climb=\(f(t.input.netClimbM, 0)) parr=\(f(t.projectedArrivalSoC, 1)) punc=\(f(t.projection.uncertaintyPercent, 1)) " + inputs(t.input)
     }
 
     private static func common(_ n: Now) -> String {
