@@ -1,11 +1,21 @@
 #!/bin/bash
 # Runs after `xcodegen generate` (postGenCommand in project.yml).
-# Rewrites the lines Xcode would rewrite itself on opening the project, so
-# project.pbxproj stays clean in git and doesn't block `git pull`.
-# If Xcode still dirties the file, add that line's rewrite here and regenerate.
+# Rewrites the lines Xcode would rewrite itself, so the project stays clean in
+# git and doesn't block `git pull`. If Xcode still changes a line, add it here
+# and regenerate. Never add a DEVELOPMENT_TEAM: that lives in Local.xcconfig.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../ID4Energy.xcodeproj"
 
-# Widget extension product: Xcode wants explicitFileType, XcodeGen writes lastKnownFileType.
-perl -pi -e 's/\{isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper\.app-extension"; /{isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; /' \
-  ID4Energy.xcodeproj/project.pbxproj
+# App and widget products: Xcode wants explicitFileType, XcodeGen writes lastKnownFileType.
+# XcodeGen also writes an empty DevelopmentTeam per target, which Xcode drops.
+perl -ni -e '
+  s/includeInIndex = 0; lastKnownFileType = ("wrapper\.app-extension"|wrapper\.application); /explicitFileType = $1; includeInIndex = 0; /;
+  print unless /^\s*DevelopmentTeam = "";$/;
+' project.pbxproj
+
+# Scheme: Xcode writes format 1.3 and leaves out these two default values.
+perl -0pi -e '
+  s/version = "1\.7">/version = "1.3">/;
+  s/\n\s*runPostActionsOnFailure = "NO"//g;
+  s/\n\s*onlyGenerateCoverageForSpecifiedTargets = "NO"//g;
+' xcshareddata/xcschemes/ID4Energy.xcscheme
