@@ -79,6 +79,14 @@ Trip screen pulls the forecast for the phone's location (city-level, When-In-Use
 - **Cost:** cached per 0.1° cell, network at most every 30 min per cell; cache persists in Caches so a no-signal start still has the last forecast (≤24 h, shown as *Offline*).
 - **No weather at all:** density falls back to ISA pressure at the last GPS altitude, else 1,620 m (ABQ).
 
+## Destination and height
+
+Picking a destination on the Trip screen fills in the driving distance (Apple Maps) and adds the height change from start to destination. Hills in between are not counted; that needs an elevation profile of the route.
+
+- **Heights:** Open-Meteo's elevation API (Copernicus GLO-90, 90 m grid), one call for both ends so the map's offset cancels. If the lookup fails the estimate assumes flat and says so.
+- **What leaves the phone:** the search text and both route ends go to Apple Maps. Both ends rounded to 0.001° (~100 m) go to Open-Meteo. The last 4 destinations are kept on the phone only.
+- **Checked** on 29 past drives, using GPS heights: median miss 16% -> 6%, drives within 15%: 11 -> 24.
+
 ## ABRP live data
 
 The CX is single-client BLE, so ABRP can't read it while this app is connected. Instead the app pushes what it already polls to ABRP's telemetry API (`POST api.iternio.com/1/tlm/send`, backlog via `tlm/bulk`): every 5 s while driving, every 30 s during a charge/climate session, only while connected with the car awake, never in mock mode. Code: `ID4Core/ABRPTelemetry.swift` (field mapping, queue, uploader), wiring in `AppModel` (ABRP section), UI in Device.

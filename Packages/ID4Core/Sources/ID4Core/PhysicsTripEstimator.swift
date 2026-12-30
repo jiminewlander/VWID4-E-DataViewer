@@ -26,6 +26,12 @@ public struct VehicleParams: Sendable, Equatable, Codable {
     public var stopGoFreewayWhPerMi = 8.0
     public var stopGoTownMaxMph = 45.0
     public var stopGoFreewayMinMph = 60.0
+    /// Battery energy per unit of height energy (m g h) between start and destination: going up, and got back going
+    /// down. Set from physics, not fitted: 1/etaDrive (1.14) is the ceiling for a climb, part of which only means less
+    /// braking, and 0.90 is the replay's regen efficiency. Checked 2026-12-30 on 29 drives with GPS heights: median
+    /// miss 16% -> 6%, drives within 15%: 11 -> 24. Total bias stays within 1%.
+    public var climbFactor = 1.0
+    public var descentFactor = 0.9
     /// Cold-pack drive penalty: alpha x (ref - packC), capped. Car drives vs the refit model:
     /// pack 6C +4%, pack 2.5C (warm car, uphill) 0%, pack 1.5C (cold-soaked, downhill, regen capped) +15%.
     /// So the big hit is cold-soak + regen cap, not pack temp alone; keep a mild slope until a route model
@@ -44,7 +50,7 @@ public struct VehicleParams: Sendable, Equatable, Codable {
 
 /// Steady-cruise physics model plus a measured stop-and-go loss: aero (live air density, wind), rolling, cold-battery penalty,
 /// HVAC and aux as time-based loads. SI internally; TripInput/TripEstimate stay in US units.
-/// No grade yet (needs a route), so uncertainty is wider than the doc's target.
+/// Height counts only as destination minus start; hills in between need a route's elevation profile.
 public struct PhysicsTripEstimator: TripEstimator {
     public var params: VehicleParams
 
@@ -83,12 +89,17 @@ public struct PhysicsTripEstimator: TripEstimator {
         // so it doesn't double-count auxKW.
         let hvac = i.hvacOn ? max(i.hvacKW, 0) * hours : 0
         let aux = p.auxKW * hours
-        let total = driveStill + stopGo + wind + cold + hvac + aux
+        let heightKWh = p.massKg * AirPhysics.g * i.netClimbM / jPerKWh
+        let climb = heightKWh * (heightKWh > 0 ? p.climbFactor : p.descentFactor)
+        let total = driveStill + stopGo + wind + climb + cold + hvac + aux
 
         let startKWh = i.startSoCPercent / 100 * i.usableKWh
         let arrival = (startKWh - total) / i.usableKWh * 100
-        // Uncalibrated, no grade: ±15% of trip energy, floor 2 pts. Tightens once RLS lands.
+        // No route profile: ±15% of trip energy, floor 2 pts. Tightens once RLS lands.
         let unc = max(2, total / i.usableKWh * 100 * 0.15)
+
+        let climbLine: [TripEstimate.Line] = i.netClimbM == 0 ? []
+            : [.init(label: i.netClimbM > 0 ? "Climb" : "Descent", kWh: climb, kind: .climb)]
 
         return TripEstimate(
             totalKWh: total,
@@ -99,6 +110,7 @@ public struct PhysicsTripEstimator: TripEstimator {
                 .init(label: "Driving (still air)", kWh: driveStill, kind: .driving),
                 .init(label: "Stop-and-go", kWh: stopGo, kind: .driving),
                 .init(label: "Wind", kWh: wind, kind: .wind),
+            ] + climbLine + [
                 .init(label: "Cold battery", kWh: cold, kind: .coldBattery),
                 .init(label: "Cabin HVAC", kWh: hvac, kind: .climate),
                 .init(label: "Accessories", kWh: aux, kind: .accessories),

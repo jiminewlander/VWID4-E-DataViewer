@@ -19,11 +19,14 @@ public struct TripInput: Sendable, Equatable {
     public var undirectedWindMph: Double
     /// Pack temperature if known (OBD). nil = assume it tracks outside temp (worst case).
     public var batteryTempF: Double?
+    /// Destination height minus start height, m. 0 = flat or unknown. Hills in between are not included.
+    public var netClimbM: Double
 
     public init(distanceMi: Double, cruiseMph: Double, outsideTempF: Double, headwindMph: Double,
                 hvacKW: Double, hvacOn: Bool, startSoCPercent: Double, usableKWh: Double = EnergyModel.kWhPerFullSoC,
                 observedWhPerMi: Double? = nil, airDensityRatio: Double = 1,
-                undirectedWindMph: Double = 0, batteryTempF: Double? = nil) {
+                undirectedWindMph: Double = 0, batteryTempF: Double? = nil,
+                netClimbM: Double = 0) {
         self.distanceMi = distanceMi
         self.cruiseMph = cruiseMph
         self.outsideTempF = outsideTempF
@@ -36,6 +39,7 @@ public struct TripInput: Sendable, Equatable {
         self.airDensityRatio = airDensityRatio
         self.undirectedWindMph = undirectedWindMph
         self.batteryTempF = batteryTempF
+        self.netClimbM = netClimbM
     }
 }
 
@@ -43,7 +47,7 @@ public struct TripEstimate: Sendable, Equatable {
     public struct Line: Sendable, Equatable, Identifiable {
         /// What the energy goes to, so trip tracking can compare projection vs actual by bucket.
         public enum Kind: String, Sendable, CaseIterable {
-            case driving, wind, coldBattery, climate, accessories
+            case driving, wind, climb, coldBattery, climate, accessories
         }
         public var id: String { label }
         public var label: String

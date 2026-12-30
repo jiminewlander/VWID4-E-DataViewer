@@ -96,4 +96,18 @@ final class TripTrackerTests: XCTestCase {
         XCTAssertLessThan(t.liveArrivalSoC(estimator: est, overrides: hot), t.liveArrivalSoC(estimator: est))
         XCTAssertGreaterThan(t.liveArrivalSoC(estimator: est, overrides: off), t.liveArrivalSoC(estimator: est))
     }
+
+    func testLiveArrivalCountsOnlyTheClimbStillAhead() {
+        var i = input
+        i.distanceMi = 100
+        i.netClimbM = 400
+        var t = TripTracker(input: i, estimator: est)
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        t.update(driveDistanceMi: 0, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: i.startSoCPercent, at: t0)
+        XCTAssertEqual(t.liveArrivalSoC(estimator: est), t.projectedArrivalSoC, accuracy: 1e-9)
+        // Halfway and exactly on projection: the arrival estimate must not move.
+        t.update(driveDistanceMi: 50, driveEnergyKWh: t.projection.totalKWh / 2, driveHvacKWh: 0,
+                 socPercent: t.projectedSoC(atMi: 50), at: t0 + 10)
+        XCTAssertEqual(t.liveArrivalSoC(estimator: est), t.projectedArrivalSoC, accuracy: 1e-6)
+    }
 }

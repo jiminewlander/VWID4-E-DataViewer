@@ -15,7 +15,7 @@ public enum TripEnergyCategory: String, CaseIterable, Sendable, Identifiable {
 
     static func of(_ kind: TripEstimate.Line.Kind) -> TripEnergyCategory {
         switch kind {
-        case .driving, .wind, .coldBattery: .driving
+        case .driving, .wind, .climb, .coldBattery: .driving
         case .climate: .climate
         case .accessories: .other
         }
@@ -145,6 +145,8 @@ public struct TripTracker: Sendable {
     public func liveArrivalSoC(estimator: some TripEstimator, overrides: TripInput? = nil) -> Double {
         guard remainingMi > 0.05 else { return currentSoCPercent }
         var i = overrides ?? input
+        // Only the ends are known, so the height change is spread evenly over the trip.
+        i.netClimbM *= distanceMi > 0 ? remainingMi / distanceMi : 0
         i.distanceMi = remainingMi
         i.startSoCPercent = currentSoCPercent
         let remainingKWh = estimator.estimate(i).totalKWh * adaptationFactor

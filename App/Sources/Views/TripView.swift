@@ -15,11 +15,16 @@ struct TripView: View {
     @State private var undirectedWindMph: Double = 0
     @State private var headingDeg: Double = -1          // -1 = Any
     @State private var seededWeather = false
+    @State private var destination: TripDestination?
+
+    /// The route's length once a destination is picked, else the slider.
+    private var tripMi: Double { destination?.distanceMi ?? distanceMi }
 
     var body: some View {
-        let est = model.tripEstimate(distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideF,
+        let est = model.tripEstimate(distanceMi: tripMi, cruiseMph: cruiseMph, outsideTempF: outsideF,
                                      headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn,
-                                     undirectedWindMph: undirectedWindMph)
+                                     undirectedWindMph: undirectedWindMph,
+                                     netClimbM: destination?.netClimbM ?? 0)
         let arrival = est.arrivalSoCPercent
         ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.xl) {
@@ -42,7 +47,10 @@ struct TripView: View {
                 Card {
                     VStack(alignment: .leading, spacing: DS.Space.l) {
                         weatherRow
-                        LabeledSlider(title: "Distance", value: $distanceMi, range: 5...300, step: 1, unit: "mi")
+                        DestinationPicker(destination: $destination)
+                        if destination == nil {
+                            LabeledSlider(title: "Distance", value: $distanceMi, range: 1...300, step: 1, unit: "mi")
+                        }
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Cruise speed").dsLabel()
                             Picker("Cruise speed", selection: $cruiseMph) {
@@ -154,7 +162,7 @@ struct TripView: View {
                     }
                 }
 
-                Text("Air density \(Fmt.num(model.densityRatio(tempF: outsideF), 2))× sea level from \(model.weather == nil ? "altitude" : "live pressure"). Physics model v0.1, not yet calibrated; no grade until routing lands.")
+                Text("Air density \(Fmt.num(model.densityRatio(tempF: outsideF), 2))× sea level from \(model.weather == nil ? "altitude" : "live pressure"). Height counts only from start to destination, not hills in between. Heights: Copernicus DEM via Open-Meteo.")
                     .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
             }
             .padding(DS.Space.screen)
@@ -182,7 +190,7 @@ struct TripView: View {
         ("Any", -1), ("N", 0), ("NE", 45), ("E", 90), ("SE", 135), ("S", 180), ("SW", 225), ("W", 270), ("NW", 315),
     ]
 
-    private var tripHours: Double { distanceMi / max(cruiseMph, 5) }
+    private var tripHours: Double { tripMi / max(cruiseMph, 5) }
 
     @ViewBuilder private var weatherRow: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -243,13 +251,94 @@ struct TripView: View {
     }
 
     private var currentPlan: TripPlan {
-        TripPlan(distanceMi: distanceMi, cruiseMph: cruiseMph, outsideTempF: outsideF,
-                 headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn, undirectedWindMph: undirectedWindMph)
+        TripPlan(distanceMi: tripMi, cruiseMph: cruiseMph, outsideTempF: outsideF,
+                 headwindMph: headwindMph, hvacKW: hvacKW, hvacOn: hvacOn, undirectedWindMph: undirectedWindMph,
+                 netClimbM: destination?.netClimbM ?? 0)
     }
 
     private func duration(_ h: Double) -> String {
         let mins = Int((h * 60).rounded())
         return "\(mins / 60)h \(mins % 60)m"
+    }
+}
+
+/// Search box plus recents. Picking a place fills in the driving distance and the height change.
+private struct DestinationPicker: View {
+    @Environment(AppModel.self) private var model
+    @Binding var destination: TripDestination?
+    @State private var query = ""
+    @State private var results: [TripPlace] = []
+    @State private var busy = false
+    @State private var message: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            Text("Destination").dsLabel()
+            if let d = destination {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                        Text(d.place.name).font(DS.Typo.body).foregroundStyle(Palette.primary).lineLimit(1)
+                        Text("\(Fmt.num(d.distanceMi, 1)) mi · \(height(d.netClimbM))")
+                            .font(DS.Typo.caption).foregroundStyle(Palette.tertiary).monospacedDigit()
+                    }
+                    Spacer()
+                    Button("Clear") { destination = nil }.font(DS.Typo.body).tint(Palette.accent)
+                }
+            } else {
+                HStack {
+                    TextField("Optional: adds the climb or descent", text: $query)
+                        .font(DS.Typo.body).submitLabel(.search).autocorrectionDisabled()
+                        .onSubmit { Task { await search() } }
+                    if busy { ProgressView() }
+                }
+                ForEach(query.isEmpty ? model.recentPlaces : results) { place in
+                    Button { Task { await pick(place) } } label: {
+                        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                            Text(place.name).font(DS.Typo.body).foregroundStyle(Palette.accent)
+                            if !place.detail.isEmpty {
+                                Text(place.detail).font(DS.Typo.caption).foregroundStyle(Palette.tertiary).lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                }
+                if let message {
+                    Text(message).font(DS.Typo.caption).foregroundStyle(Palette.warn)
+                }
+            }
+        }
+    }
+
+    private func height(_ m: Double?) -> String {
+        guard let m else { return "height unavailable, assuming flat" }
+        let ft = abs(m) / 0.3048
+        return ft < 10 ? "level" : "\(m > 0 ? "up" : "down") \(Fmt.num(ft)) ft"
+    }
+
+    private func search() async {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !busy else { return }
+        busy = true
+        message = nil
+        results = await model.findPlaces(q)
+        if results.isEmpty { message = "Nothing found. Check the spelling or your signal." }
+        busy = false
+    }
+
+    private func pick(_ place: TripPlace) async {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        if let d = await model.planDestination(place) {
+            destination = d
+            query = ""
+            results = []
+        } else {
+            message = "No route from here. Check your signal and location permission."
+        }
+        busy = false
     }
 }
 

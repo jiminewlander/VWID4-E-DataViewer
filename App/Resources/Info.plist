@@ -27,7 +27,7 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Connects to your OBDLink CX to read live battery and energy data from the car.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Looks up local weather for trip estimates, and logs position and altitude during drives so climbs can be measured. Stays on this iPhone.</string>
+	<string>Looks up weather, routes and heights for trip estimates, and logs position and altitude during drives so climbs can be measured. Drive logs stay on this iPhone unless you share them.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>
