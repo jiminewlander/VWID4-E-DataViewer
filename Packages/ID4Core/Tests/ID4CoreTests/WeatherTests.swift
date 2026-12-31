@@ -65,18 +65,19 @@ final class PhysicsTripEstimatorTests: XCTestCase {
     func testDocSanityCheckSeaLevel65() {
         // Car-fit params (CdA 0.55, Crr 0.0095, 2026-12-15; 0.5 kW moving loss, 2026-12-21;
         // 8 Wh/mi freeway stop-and-go, 2026-12-29): 65 mph, 20 °C,
-        // sea level, no wind → ~264 Wh/mi incl. aux (256 before stop-and-go; doc prior with CdA 0.71 was ~284).
+        // sea level, no wind → ~261 Wh/mi incl. aux with a warm pack (0.3 kW, 2026-12-30).
+        // (256 before stop-and-go; doc prior with CdA 0.71 was ~284).
         let e = est.estimate(input(density: ratio(tempF: 68, hPa: 1013.25)))
         XCTAssertFalse(e.isPlaceholder)
-        XCTAssertEqual(e.whPerMi, 264, accuracy: 4)
+        XCTAssertEqual(e.whPerMi, 261, accuracy: 4)
         XCTAssertEqual(e.breakdown.map(\.kWh).reduce(0, +), e.totalKWh, accuracy: 1e-9)
     }
 
     func testAlbuquerqueAltitude() {
-        // ~18% thinner air drops 65 mph from ~264 to ~239 Wh/mi (68 °F so no cold-battery term). The Dec 16
+        // ~18% thinner air drops 65 mph from ~261 to ~236 Wh/mi (68 °F so no cold-battery term). The Dec 16
         // freeway up/down pair averaged within ~5% of this once grade is taken out (wind unknown).
         let e = est.estimate(input(tempF: 68, density: ratio(tempF: 68, hPa: 833)))
-        XCTAssertEqual(e.whPerMi, 239, accuracy: 4)
+        XCTAssertEqual(e.whPerMi, 236, accuracy: 4)
     }
 
     func testHeadwindCostsMoreThanTailwindSaves() {
@@ -112,12 +113,16 @@ final class PhysicsTripEstimatorTests: XCTestCase {
     }
 
     func testMovingLossIsTimeBasedAndInDriving() {
-        var noLoss = VehicleParams(); noLoss.drivetrainLossKW = 0
+        var noLoss = VehicleParams(); noLoss.drivetrainLossKW = 0; noLoss.drivetrainLossWarmKW = 0
         let base = PhysicsTripEstimator(params: noLoss)
-        // 100 mi at 25 mph = 4 h x 0.5 kW = 2.0 kWh; at 65 mph = 0.77 kWh. Booked under Driving, not a new line.
-        for mph in [25.0, 65.0] {
-            let extra = est.estimate(input(mph: mph)).kWh(.driving) - base.estimate(input(mph: mph)).kWh(.driving)
-            XCTAssertEqual(extra, 0.5 * 100 / mph, accuracy: 1e-9)
+        // Cold pack: 100 mi at 25 mph = 4 h x 0.5 kW = 2.0 kWh; warm pack 0.3 kW = 1.2 kWh. Booked under Driving,
+        // not a new line. Blended between 8 and 10 C so the estimate doesn't jump mid-drive.
+        for (packC, kw) in [(2.0, 0.5), (8, 0.5), (9, 0.4), (10, 0.3), (30, 0.3)] {
+            for mph in [25.0, 65.0] {
+                var i = input(mph: mph); i.batteryTempF = Units.cToF(packC)
+                let extra = est.estimate(i).kWh(.driving) - base.estimate(i).kWh(.driving)
+                XCTAssertEqual(extra, kw * 100 / mph, accuracy: 1e-9, "\(packC) C, \(mph) mph")
+            }
         }
         XCTAssertEqual(est.estimate(input()).breakdown.count, base.estimate(input()).breakdown.count)
     }

@@ -18,6 +18,13 @@ public struct VehicleParams: Sendable, Equatable, Codable {
     /// 0.5 kW gives +2.5% / -1.2%, 0.4 kW +0.9% / -2.7%. 0.7 was the Dec 16 fit to 5 drives.
     /// Not separable from etaDrive on this data (0.92 fits 2AB8 about as well).
     public var drivetrainLossKW = 0.50
+    /// The same loss with a warmer pack, blended in between the two pack temperatures below. At 0.5 the replay read
+    /// 4-5% high whenever the pack was at 9 C or more, on 8 drives up to Dec 21 and again on 3 later ones.
+    /// Refit 2026-12-30 on 32 drives against 2AB8: last 10 drives +3.7% -> +1.5%, all 32 +2.3% -> +0.9%.
+    /// The warmest pack so far was 16 C, and pack V x I showed a smaller excess (+1.2% on the later 3).
+    public var drivetrainLossWarmKW = 0.30
+    public var lossColdPackC = 8.0
+    public var lossWarmPackC = 10.0
     /// Stop-and-go: battery energy lost to braking and speed swings on top of steady cruise, Wh/mi, against average
     /// moving speed. Measured 2026-12-29 from the speed traces of 27 drives in 2-mile windows with hills removed:
     /// flat at ~48 below 45 mph, ~8 above 58 mph. Fitted to the commute alone it was 43 and to the other drives 53.
@@ -41,6 +48,11 @@ public struct VehicleParams: Sendable, Equatable, Codable {
     public var batteryPenaltyMax = 0.35
 
     public init() {}
+
+    func drivetrainLossKW(packC: Double) -> Double {
+        let x = (packC - lossColdPackC) / max(lossWarmPackC - lossColdPackC, 0.1)
+        return drivetrainLossKW + (drivetrainLossWarmKW - drivetrainLossKW) * min(max(x, 0), 1)
+    }
 
     func stopGoWhPerMi(mph: Double) -> Double {
         let x = (mph - stopGoTownMaxMph) / max(stopGoFreewayMinMph - stopGoTownMaxMph, 1)
@@ -76,14 +88,14 @@ public struct PhysicsTripEstimator: TripEstimator {
         let fWind = max(fRoll + fAeroWind, 0)
 
         // The moving loss is propulsion, so it sits in the driving line and the cold-pack factor applies to it.
-        let moving = p.drivetrainLossKW * hours
+        let battC = Units.fToC(i.batteryTempF ?? i.outsideTempF)
+        let moving = p.drivetrainLossKW(packC: battC) * hours
         let driveStill = fStill * distM / p.etaDrive / jPerKWh + moving
         let driveWind = fWind * distM / p.etaDrive / jPerKWh + moving
         let wind = driveWind - driveStill
 
         let stopGo = p.stopGoWhPerMi(mph: mph) * max(i.distanceMi, 0) / 1000
 
-        let battC = Units.fToC(i.batteryTempF ?? i.outsideTempF)
         let cold = (driveWind + stopGo) * min(p.batteryAlphaPerC * max(0, p.batteryRefC - battC), p.batteryPenaltyMax)
         // hvacKW is cabin-only (live: 0364 minus battery heater and base; fallback: CabinClimate UA model),
         // so it doesn't double-count auxKW.
