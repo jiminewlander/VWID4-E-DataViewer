@@ -101,7 +101,7 @@ struct TripView: View {
                         .font(DS.Typo.body).foregroundStyle(Palette.secondary).monospacedDigit()
                     }
                     ThinBar(fraction: max(arrival, 0) / 100, color: arrival < 10 ? Palette.warn : Palette.accent)
-                    Text("Now \(Fmt.num(model.latest[.socPercent]))% · \(duration(est.durationHours)) at \(Int(cruiseMph)) mph")
+                    Text("\(model.latest[.socPercent].map { "Now \(Fmt.num($0))%" } ?? "Assumes 80% until the car connects") · \(duration(est.durationHours)) at \(Int(cruiseMph)) mph")
                         .font(DS.Typo.caption).foregroundStyle(Palette.tertiary).monospacedDigit()
                 }
 
