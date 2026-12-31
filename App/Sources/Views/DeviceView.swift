@@ -183,6 +183,16 @@ struct DeviceView: View {
                 if let err = model.abrpStatus.lastError {
                     Text(err).font(DS.Typo.caption).foregroundStyle(Palette.warn)
                 }
+                if model.abrpReady {
+                    Button(model.abrpChecking ? "Asking ABRP…" : "Check what ABRP has") {
+                        Task { await model.checkABRP() }
+                    }
+                    .disabled(model.abrpChecking)
+                    if let summary = model.abrpStoredSummary {
+                        Text(summary).font(DS.Typo.caption).foregroundStyle(Palette.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
             }
 
             if model.abrpHasToken {

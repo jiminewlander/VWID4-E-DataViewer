@@ -121,6 +121,81 @@ public enum ABRPTelemetry {
         }.joined()
     }
 
+    public static let getTelemetryURL = URL(string: "https://api.iternio.com/1/tlm/get_telemetry")!
+
+    /// What ABRP has stored for this token (diagnostics). GET per the docs, so the token is in the query:
+    /// HTTPS-only, and the URL is never logged.
+    public static func getTelemetryRequest(token: String, apiKey: String) -> URLRequest {
+        var c = URLComponents(url: getTelemetryURL, resolvingAgainstBaseURL: false)!
+        c.percentEncodedQuery = "token=\(formEscape(token))"
+        var r = URLRequest(url: c.url!, timeoutInterval: 15)
+        r.httpMethod = "GET"
+        r.setValue("APIKEY \(apiKey)", forHTTPHeaderField: "Authorization")
+        return r
+    }
+
+    /// One line for the Device screen from a get_telemetry reply. The reply's exact shape isn't documented
+    /// ("latest telemetry as a subset of properties"), so this looks for the first object holding utc/soc.
+    public static func summarizeStored(code: Int, body: Data, now: Date = Date(), token: String = "") -> String {
+        let json = try? JSONSerialization.jsonObject(with: body)
+        func find(_ o: Any?, depth: Int) -> [String: Any]? {
+            if let d = o as? [String: Any] {
+                if d["utc"] != nil || d["soc"] != nil || d["lat"] != nil { return d }
+                guard depth > 0 else { return nil }
+                for k in ["result", "telemetry", "tlm", "data"] { if let f = find(d[k], depth: depth - 1) { return f } }
+                for v in d.values { if let f = find(v, depth: depth - 1) { return f } }
+            } else if let a = o as? [Any], depth > 0 {
+                for v in a { if let f = find(v, depth: depth - 1) { return f } }
+            }
+            return nil
+        }
+        guard code == 200, let t = find(json, depth: 3) else {
+            var raw = String(decoding: body.prefix(300), as: UTF8.self)
+            if !token.isEmpty { raw = raw.replacingOccurrences(of: token, with: "<token>") }
+            return "HTTP \(code): \(raw.isEmpty ? "empty reply" : raw)"
+        }
+        func num(_ k: String) -> Double? {
+            if let d = t[k] as? Double { return d }
+            if let i = t[k] as? Int { return Double(i) }
+            if let s = t[k] as? String { return Double(s) }
+            return nil
+        }
+        var parts: [String] = []
+        if let utc = num("utc") {
+            let age = now.timeIntervalSince(Date(timeIntervalSince1970: utc))
+            parts.append(age < 120 ? "point from \(Int(age)) s ago"
+                         : age < 7200 ? "point from \(Int(age / 60)) min ago" : "point from \(Int(age / 3600)) h ago")
+        }
+        if let soc = num("soc") { parts.append("SoC \(Int(soc.rounded()))%") }
+        parts.append(num("lat") != nil && num("lon") != nil ? "position: yes" : "position: NO")
+        if let e = num("elevation") { parts.append("elevation \(Int(e.rounded())) m") }
+        if let p = num("power") { parts.append(String(format: "power %.1f kW", p)) }
+        let keys = t.keys.filter { !["lat", "lon"].contains($0) }.sorted()
+        return parts.joined(separator: " · ") + "\nFields: " + keys.joined(separator: ", ")
+    }
+
+    /// Session-log line for one send. Field NAMES only (no values, so no coordinates), never the token.
+    public static func logLine(count: Int, keys: [String], outcome: Outcome, body: Data, token: String) -> String {
+        let result: String
+        switch outcome {
+        case .ok: result = "ok"
+        case .rejected(let m): result = "rejected (\(m))"
+        case .retry(let m): result = "retry (\(m))"
+        case .dropped(let m): result = "dropped (\(m))"
+        }
+        var line = "ABRP send n=\(count) fields=\(keys.joined(separator: ",")) -> \(result)"
+        // ABRP sometimes adds hints next to status (e.g. which priority fields were missing): keep them.
+        if let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] {
+            let extra = json.filter { $0.key != "status" && $0.key != "result" }
+            if !extra.isEmpty, let d = try? JSONSerialization.data(withJSONObject: extra, options: [.sortedKeys]) {
+                var e = String(decoding: d.prefix(200), as: UTF8.self)
+                if !token.isEmpty { e = e.replacingOccurrences(of: token, with: "<token>") }
+                line += " reply=\(e)"
+            }
+        }
+        return line
+    }
+
     public static func sendRequest(point: ABRPPoint, token: String, apiKey: String) -> URLRequest {
         var r = URLRequest(url: sendURL, timeoutInterval: 15)
         r.httpMethod = "POST"
@@ -272,6 +347,11 @@ public actor ABRPUploader {
     private var retryAt: Date?
     private var rejected = false
     private var onStatus: @Sendable (ABRPStatus) -> Void
+    private var onLog: @Sendable (String) -> Void = { _ in }
+    private var lastLoggedFields: [String] = []
+    private var lastLoggedOK: Date?
+    /// Successful sends with an unchanged field list are logged at most this often.
+    public static let okLogInterval: TimeInterval = 60
 
     public init(transport: Transport? = nil, onStatus: @escaping @Sendable (ABRPStatus) -> Void = { _ in }) {
         self.transport = transport ?? { req in
@@ -279,6 +359,29 @@ public actor ABRPUploader {
             return (data, (resp as? HTTPURLResponse)?.statusCode ?? 0)
         }
         self.onStatus = onStatus
+    }
+
+    /// Receives one line per notable send (field set changed, error, or once a minute). For the session log.
+    public func setLogHandler(_ h: @escaping @Sendable (String) -> Void) { onLog = h }
+
+    /// Asks ABRP what it has stored for this token (Device > Check what ABRP has).
+    public func fetchStored(now: Date = Date()) async -> String {
+        guard !token.isEmpty, !apiKey.isEmpty else { return "Needs a token and an API key" }
+        do {
+            let (data, code) = try await transport(ABRPTelemetry.getTelemetryRequest(token: token, apiKey: apiKey))
+            return ABRPTelemetry.summarizeStored(code: code, body: data, now: now, token: token)
+        } catch {
+            return "Couldn't reach ABRP: \(Self.describe(error))"
+        }
+    }
+
+    private func log(count: Int, keys: [String], outcome: ABRPTelemetry.Outcome, body: Data, now: Date) {
+        if outcome == .ok, keys == lastLoggedFields, let l = lastLoggedOK, now.timeIntervalSince(l) < Self.okLogInterval {
+            return
+        }
+        if outcome == .ok { lastLoggedOK = now }
+        lastLoggedFields = keys
+        onLog(ABRPTelemetry.logLine(count: count, keys: keys, outcome: outcome, body: body, token: token))
     }
 
     public func setStatusHandler(_ h: @escaping @Sendable (ABRPStatus) -> Void) {
@@ -337,12 +440,15 @@ public actor ABRPUploader {
                 ? ABRPTelemetry.sendRequest(point: batch[0], token: token, apiKey: apiKey)
                 : ABRPTelemetry.bulkRequest(points: batch, token: token, apiKey: apiKey)
             let outcome: ABRPTelemetry.Outcome
+            var body = Data()
             do {
                 let (data, code) = try await transport(req)
+                body = data
                 outcome = ABRPTelemetry.outcome(status: code, body: data)
             } catch {
                 outcome = .retry(Self.describe(error))
             }
+            log(count: batch.count, keys: Set(batch.flatMap { $0.values.keys }).sorted(), outcome: outcome, body: body, now: now)
             switch outcome {
             case .ok:
                 queue.removeFirst(batch.count)

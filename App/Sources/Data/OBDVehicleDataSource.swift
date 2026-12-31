@@ -188,6 +188,11 @@ final class OBDVehicleDataSource: VehicleDataSource, @unchecked Sendable {
         lock.withLock { currentLog }?.record(.gps, fix.logLine)
     }
 
+    /// App note (e.g. ABRP send results) into the current session log (no-op between sessions).
+    func recordInfo(_ line: String) {
+        lock.withLock { currentLog }?.record(.info, line)
+    }
+
     /// App prediction into the current session log (no-op between sessions).
     func recordPrediction(_ line: String) {
         lock.withLock { currentLog }?.record(.pred, line)

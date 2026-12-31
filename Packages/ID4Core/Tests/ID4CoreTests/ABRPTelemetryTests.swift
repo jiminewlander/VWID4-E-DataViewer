@@ -210,4 +210,66 @@ final class ABRPTelemetryTests: XCTestCase {
         await up.enqueue(ABRPPoint(utc: 1))
         XCTAssertTrue(server.requests.isEmpty)
     }
+
+    // MARK: Diagnostics (log lines, get_telemetry)
+
+    func testLogLineHasFieldNamesNotValuesOrToken() {
+        var p = ABRPTelemetry.point(from: driving(), fix: fix(), chargeSessionActive: false, now: t0)
+        p.values["lat"] = 10.123457
+        let body = Data(#"{"status":"ok","missing":"is_dcfc","echo":"secret-tok"}"#.utf8)
+        let line = ABRPTelemetry.logLine(count: 1, keys: p.values.keys.sorted(), outcome: .ok, body: body, token: "secret-tok")
+        XCTAssertTrue(line.hasPrefix("ABRP send n=1 fields="), line)
+        XCTAssertTrue(line.contains("lat,lon"), line)
+        XCTAssertFalse(line.contains("10.12"), "no coordinates in the log")
+        XCTAssertFalse(line.contains("secret-tok"), "no token in the log")
+        XCTAssertTrue(line.contains("missing"), line)
+    }
+
+    func testUploaderLogsFieldChangesErrorsAndOncePerMinute() async {
+        let server = FakeServer()
+        let up = ABRPUploader(transport: { try server.handle($0) })
+        let lines = LockedLines()
+        await up.setLogHandler { lines.append($0) }
+        await up.configure(token: "tok", apiKey: "key")
+        let now = Date()
+        for i in 0..<12 {   // 1 min of 5 s points, same fields
+            await up.enqueue(ABRPPoint(utc: Int(now.timeIntervalSince1970) + i * 5, values: ["soc": 50]),
+                             now: now.addingTimeInterval(Double(i * 5)))
+        }
+        XCTAssertEqual(lines.all.count, 1)
+        await up.enqueue(ABRPPoint(utc: Int(now.timeIntervalSince1970) + 60, values: ["soc": 50, "lat": 1, "lon": 2]),
+                         now: now.addingTimeInterval(60))
+        XCTAssertEqual(lines.all.count, 2, "field set changed")
+        XCTAssertTrue(lines.all[1].contains("lat,lon,soc"), lines.all[1])
+    }
+
+    func testGetTelemetryRequestAndSummary() {
+        let r = ABRPTelemetry.getTelemetryRequest(token: "a+b", apiKey: "k")
+        XCTAssertEqual(r.httpMethod, "GET")
+        XCTAssertEqual(r.url?.query, "token=a%2Bb")
+        XCTAssertEqual(r.value(forHTTPHeaderField: "Authorization"), "APIKEY k")
+
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let body = Data(#"{"status":"ok","result":[{"utc":992800,"soc":68,"lat":1.5,"lon":2.5,"elevation":1675,"power":-0.4}]}"#.utf8)
+        let s = ABRPTelemetry.summarizeStored(code: 200, body: body, now: now)
+        XCTAssertTrue(s.contains("point from 2 h ago"), s)
+        XCTAssertTrue(s.contains("position: yes"), s)
+        XCTAssertTrue(s.contains("elevation 1675 m"), s)
+        XCTAssertFalse(s.contains("1.5"), "coordinates not shown")
+
+        let noPos = ABRPTelemetry.summarizeStored(code: 200, body: Data(#"{"status":"ok","result":{"utc":999990,"soc":68}}"#.utf8), now: now)
+        XCTAssertTrue(noPos.contains("position: NO"), noPos)
+        XCTAssertTrue(noPos.contains("10 s ago"), noPos)
+
+        let err = ABRPTelemetry.summarizeStored(code: 401, body: Data(#"{"error":"bad tok"}"#.utf8), now: now, token: "tok")
+        XCTAssertTrue(err.hasPrefix("HTTP 401"), err)
+        XCTAssertFalse(err.contains("tok\""), err)
+    }
+
+    private final class LockedLines: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines: [String] = []
+        func append(_ s: String) { lock.lock(); lines.append(s); lock.unlock() }
+        var all: [String] { lock.lock(); defer { lock.unlock() }; return lines }
+    }
 }

@@ -109,6 +109,9 @@ final class AppModel {
     private(set) var abrpStatus = ABRPStatus()
     private(set) var abrpHasToken = false
     private(set) var abrpKeySource: ABRPKeySource = .missing
+    /// Result of the last "Check what ABRP has" (Device), nil until asked.
+    private(set) var abrpStoredSummary: String?
+    private(set) var abrpChecking = false
     enum ABRPKeySource { case build, override, missing }
     private let abrp = ABRPUploader()
     private let keychain = KeychainStore(service: "com.jiminewlander.id4energy.abrp")
@@ -139,6 +142,9 @@ final class AppModel {
         let uploader = abrp
         Task { [weak self] in
             await uploader.setStatusHandler { [weak self] s in Task { @MainActor [weak self] in self?.abrpStatus = s } }
+            await uploader.setLogHandler { [weak self] line in
+                Task { @MainActor [weak self] in (self?.source as? OBDVehicleDataSource)?.recordInfo(line) }
+            }
             self?.abrpSettingsChanged()
         }
     }
@@ -538,6 +544,14 @@ final class AppModel {
     func setABRPKeyOverride(_ key: String?) {
         keychain.set(key?.trimmingCharacters(in: .whitespacesAndNewlines), for: Self.abrpKeyAccount)
         abrpSettingsChanged()
+    }
+
+    /// Reads back what ABRP stored for the token (tlm/get_telemetry), for checking position etc.
+    func checkABRP() async {
+        guard !abrpChecking else { return }
+        abrpChecking = true
+        defer { abrpChecking = false }
+        abrpStoredSummary = await abrp.fetchStored()
     }
 
     private func abrpSettingsChanged() {
