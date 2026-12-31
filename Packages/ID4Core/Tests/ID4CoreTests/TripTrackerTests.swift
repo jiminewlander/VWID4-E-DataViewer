@@ -110,4 +110,37 @@ final class TripTrackerTests: XCTestCase {
                  socPercent: t.projectedSoC(atMi: 50), at: t0 + 10)
         XCTAssertEqual(t.liveArrivalSoC(estimator: est), t.projectedArrivalSoC, accuracy: 1e-6)
     }
+
+    func testStartGateWaitsForFreshReadingsThenFiresOnce() {
+        func s(_ v: [TelemetryField: Double]) -> TelemetrySample { TelemetrySample(values: v) }
+        var g = TripStartGate(waiting: true)
+        XCTAssertFalse(g.update(s([.packVoltage: 380])))
+        XCTAssertFalse(g.update(s([.socPercent: 73.5])), "pack temperature still to come")
+        XCTAssertTrue(g.update(s([.packTempMinC: 10.6])))
+        XCTAssertFalse(g.update(s([.socPercent: 73.0])), "only once")
+
+        var moving = TripStartGate(waiting: true)
+        XCTAssertFalse(moving.update(s([.speedKph: 20])), "no charge reading, nothing to start from")
+        XCTAssertTrue(moving.update(s([.socPercent: 73.5, .speedKph: 20])))
+
+        var live = TripStartGate(waiting: false)
+        XCTAssertFalse(live.update(s([.socPercent: 73.5, .packTempMinC: 10])))
+    }
+
+    func testAssumedStartChargeSkewsArrivalAndRealStartFixesIt() {
+        // The 2026-12-30 drive home: 80% assumed, 73.5% real.
+        let t0 = Date(timeIntervalSince1970: 0)
+        func arrival(start: Double) -> (live: Double, projected: Double) {
+            var i = input
+            i.distanceMi = 10.8
+            i.startSoCPercent = start
+            var t = TripTracker(input: i, estimator: est)
+            t.update(driveDistanceMi: 0, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: 73.5, at: t0)
+            let used = t.projection.totalKWh / t.usableKWh * 100
+            t.update(driveDistanceMi: 5.4, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: 73.5 - used / 2, at: t0 + 10)
+            return (t.liveArrivalSoC(estimator: est), 73.5 - used)
+        }
+        XCTAssertEqual(arrival(start: 73.5).live, arrival(start: 73.5).projected, accuracy: 1e-6)
+        XCTAssertLessThan(arrival(start: 80).live, arrival(start: 80).projected - 0.5)
+    }
 }

@@ -203,6 +203,28 @@ public struct TripTracker: Sendable {
     }
 }
 
+/// A trip set before the car is connected starts from an assumed (or old) charge. This says when the car has
+/// reported enough to take the starting snapshot again. 2026-12-30: a trip set before the first readings assumed
+/// 80% while the car was at 73.5%, so the live arrival estimate ran up to 4 points low for the whole drive.
+public struct TripStartGate: Sendable {
+    public private(set) var waiting: Bool
+    private var hasSoC = false
+    private var hasPackTemp = false
+
+    public init(waiting: Bool) { self.waiting = waiting }
+
+    /// Feed raw samples, not merged ones: merged values can be hours old. True once: re-snapshot now.
+    /// Pack temperature is polled slowly, so don't hold out for it once the car is moving.
+    public mutating func update(_ s: TelemetrySample) -> Bool {
+        guard waiting else { return false }
+        if s[.socPercent] != nil { hasSoC = true }
+        if s[.packTempMinC] != nil { hasPackTemp = true }
+        guard hasSoC, hasPackTemp || (s[.speedKph] ?? 0) > 1 else { return false }
+        waiting = false
+        return true
+    }
+}
+
 // MARK: - Simulated trip (mock mode, previews, CI screenshots)
 
 extension TripTracker {

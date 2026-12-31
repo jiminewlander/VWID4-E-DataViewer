@@ -91,6 +91,10 @@ final class AppModel {
     private(set) var activeTrip: TripPlan?
     /// Projection snapshotted at trip start + actual SoC trace, for the trip energy chart.
     private(set) var tripTracker: TripTracker?
+    /// Set when the trip was started without fresh readings from the car.
+    @ObservationIgnored private var tripStart = TripStartGate(waiting: false)
+    /// Stops waiting once this connection has delivered charge and pack temperature.
+    @ObservationIgnored private var carReadings = TripStartGate(waiting: true)
     /// Logs predictions next to the raw data, so real drives can score them.
     @ObservationIgnored private var predictions = PredictionRecorder()
 
@@ -323,6 +327,8 @@ final class AppModel {
             bookDirty = true
             saveBook()
         }
+        _ = carReadings.update(s)
+        if tripStart.update(s), let plan = activeTrip { snapshotTrip(plan) }
         activeTrip?.advance(driveDistanceMi: energy.driveDistanceMi)
         tripTracker?.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
                             driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
@@ -347,6 +353,7 @@ final class AppModel {
         expireStaleCharge()
         if isStreaming && !wasStreaming {
             liveActivity.resetDismissal()
+            carReadings = TripStartGate(waiting: true)
             predictions.rearm()   // new log file, or the car woke up for another drive
         }
         if isStreaming && !useMock { gps.start() } else { gps.stop() }
@@ -440,6 +447,15 @@ final class AppModel {
 
     /// Starts (or restarts) a tracked trip. Snapshots the projection now; the chart compares against it.
     func startTrip(_ plan: TripPlan) {
+        // `latest` keeps old values across a disconnect, so only readings since this connection count.
+        let fresh = isStreaming && !carReadings.waiting
+        tripStart = TripStartGate(waiting: !fresh && !useMock)
+        snapshotTrip(plan)
+        if !liveActivity.isActive { startLiveActivity() }
+        liveActivity.update(liveActivityState(), force: true)
+    }
+
+    private func snapshotTrip(_ plan: TripPlan) {
         var p = plan
         p.advance(driveDistanceMi: energy.driveDistanceMi)  // baseline only; progress starts at 0
         activeTrip = p
@@ -449,8 +465,6 @@ final class AppModel {
                             socPercent: latest[.socPercent], at: latest.timestamp)
         tripTracker = tracker
         predictions.tripChanged()
-        if !liveActivity.isActive { startLiveActivity() }
-        liveActivity.update(liveActivityState(), force: true)
     }
 
     /// Mock mode only: fast-forwards the mock drive 60 mi into a 98 mi trip, then hands off to the
@@ -473,6 +487,7 @@ final class AppModel {
         if let t = tripTracker { (source as? OBDVehicleDataSource)?.recordPrediction(PredictionRecorder.tripEndLine(t)) }
         activeTrip = nil
         tripTracker = nil
+        tripStart = TripStartGate(waiting: false)
         liveActivity.update(liveActivityState(), force: true)
     }
 
