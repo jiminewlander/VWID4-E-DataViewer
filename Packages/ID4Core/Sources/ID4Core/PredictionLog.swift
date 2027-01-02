@@ -95,8 +95,8 @@ public struct PredictionRecorder: Sendable {
         return out
     }
 
-    public static func tripEndLine(_ t: TripTracker) -> String {
-        "trip-end tdriven=\(f(t.drivenMi, 2)) tleft=\(f(t.remainingMi, 2)) soc=\(f(t.currentSoCPercent, 1))"
+    public static func tripEndLine(_ t: TripTracker, automatic: Bool = false) -> String {
+        "trip-end tdriven=\(f(t.drivenMi, 2)) tleft=\(f(t.remainingMi, 2)) soc=\(f(t.currentSoCPercent, 1)) auto=\(automatic ? 1 : 0)"
     }
 
     // MARK: Formatting

@@ -93,6 +93,8 @@ final class AppModel {
     private(set) var tripTracker: TripTracker?
     /// Set when the trip was started without fresh readings from the car.
     @ObservationIgnored private var tripStart = TripStartGate(waiting: false)
+    /// Ends the tracked trip once its distance is covered and the car is parked.
+    @ObservationIgnored private var tripArrival = TripArrivalGate()
     /// Stops waiting once this connection has delivered charge and pack temperature.
     @ObservationIgnored private var carReadings = TripStartGate(waiting: true)
     /// Logs predictions next to the raw data, so real drives can score them.
@@ -323,6 +325,8 @@ final class AppModel {
             saveChargeBook()
         } else {
             if book.needsNewDrive(at: s.timestamp) {
+                // Bluetooth can drop before the car has stood still long enough: a new drive settles it.
+                if tripTracker?.isDistanceCovered == true { endTrip(automatic: true) }
                 if book.current != nil { energy.resetDrive() }
                 book.beginDrive(at: s.timestamp)
                 predictions.rearm()
@@ -339,6 +343,7 @@ final class AppModel {
         tripTracker?.update(driveDistanceMi: energy.driveDistanceMi, driveEnergyKWh: energy.driveEnergyKWh,
                             driveHvacKWh: energy.driveHvacKWh, driveConditioningKWh: energy.driveConditioningKWh,
                             socPercent: latest[.socPercent], at: latest.timestamp)
+        if tripArrival.update(s, distanceCovered: tripTracker?.isDistanceCovered ?? false) { endTrip(automatic: true) }
         displayRangeMi = rangeSmoother.update(energy.projectedRangeMi(), at: s.timestamp)
         if !charging { logPredictions() }
         abrpTick(at: s.timestamp)
@@ -489,8 +494,10 @@ final class AppModel {
         await start(mockStartSoC: sim.endSoCPercent)
     }
 
-    func endTrip() {
-        if let t = tripTracker { (source as? OBDVehicleDataSource)?.recordPrediction(PredictionRecorder.tripEndLine(t)) }
+    func endTrip(automatic: Bool = false) {
+        if let t = tripTracker {
+            (source as? OBDVehicleDataSource)?.recordPrediction(PredictionRecorder.tripEndLine(t, automatic: automatic))
+        }
         activeTrip = nil
         tripTracker = nil
         tripStart = TripStartGate(waiting: false)

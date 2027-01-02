@@ -116,6 +116,12 @@ public struct TripTracker: Sendable {
     public var progress: Double { distanceMi > 0 ? min(drivenMi / distanceMi, 1) : 0 }
     public var remainingMi: Double { max(distanceMi - drivenMi, 0) }
 
+    /// Close enough to the planned distance to call it arrived: routes and the speed-integrated distance differ
+    /// a little (2026-12-30: a 10.8 mi route was 10.3 mi driven). 5% of the trip, kept within 0.1...0.5 mi.
+    public var isDistanceCovered: Bool {
+        drivenMi > 0.1 && remainingMi <= min(max(distanceMi * 0.05, 0.1), 0.5) + 1e-9
+    }
+
     /// Snapshotted projection: SoC at `miles` into the trip.
     public func projectedSoC(atMi miles: Double) -> Double {
         guard distanceMi > 0 else { return startSoCPercent }
@@ -222,6 +228,26 @@ public struct TripStartGate: Sendable {
         guard hasSoC, hasPackTemp || (s[.speedKph] ?? 0) > 1 else { return false }
         waiting = false
         return true
+    }
+}
+
+/// Ends a tracked trip by itself: distance covered and the car has stood still for a while. 2027-01-01: a 1.5 mi
+/// trip nobody ended kept running through the next drive an hour later.
+public struct TripArrivalGate: Sendable {
+    /// Longer than most red lights, shorter than the ~75 s between stopping and the CX dropping Bluetooth.
+    public static let stillSeconds: TimeInterval = 60
+    public static let stillKph = 1.0
+    private var stoppedAt: Date?
+
+    public init() {}
+
+    /// Feed raw samples, not merged ones: a merged speed can be old. True = arrived, end the trip.
+    public mutating func update(_ s: TelemetrySample, distanceCovered: Bool) -> Bool {
+        guard let kph = s[.speedKph] else { return false }
+        guard kph <= Self.stillKph else { stoppedAt = nil; return false }
+        let since = stoppedAt ?? s.timestamp
+        stoppedAt = since
+        return distanceCovered && s.timestamp.timeIntervalSince(since) >= Self.stillSeconds
     }
 }
 
