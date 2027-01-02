@@ -153,7 +153,7 @@ struct TripView: View {
                             .buttonStyle(.borderedProminent)
                             .tint(Palette.accent)
                             .buttonBorderShape(.roundedRectangle(radius: DS.Radius.control))
-                            Text("Shows arrival SoC as a Live Activity, counting down distance as you drive.")
+                            Text("Shows arrival SoC as a Live Activity, counting down distance as you drive. Ends by itself about a minute after you arrive and stop.")
                                 .font(DS.Typo.caption).foregroundStyle(Palette.tertiary)
                         }
                         if let err = model.liveActivityError {

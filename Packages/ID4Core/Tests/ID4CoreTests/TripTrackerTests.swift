@@ -143,4 +143,39 @@ final class TripTrackerTests: XCTestCase {
         XCTAssertEqual(arrival(start: 73.5).live, arrival(start: 73.5).projected, accuracy: 1e-6)
         XCTAssertLessThan(arrival(start: 80).live, arrival(start: 80).projected - 0.5)
     }
+
+    private func tripDriven(_ miles: Double, of distance: Double) -> TripTracker {
+        var i = input
+        i.distanceMi = distance
+        var t = TripTracker(input: i, estimator: est)
+        let t0 = Date(timeIntervalSince1970: 0)
+        t.update(driveDistanceMi: 0, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: 80, at: t0)
+        t.update(driveDistanceMi: miles, driveEnergyKWh: 0, driveHvacKWh: 0, socPercent: 79, at: t0 + 10)
+        return t
+    }
+
+    func testDistanceCoveredAllowsForRouteMismatchButNotEarlyStops() {
+        XCTAssertTrue(tripDriven(1.77, of: 1.47).isDistanceCovered, "2027-01-01 errand")
+        XCTAssertTrue(tripDriven(10.3, of: 10.8).isDistanceCovered, "2026-12-30 drive home")
+        XCTAssertFalse(tripDriven(1.2, of: 1.47).isDistanceCovered)
+        XCTAssertFalse(tripDriven(97, of: 100).isDistanceCovered, "a long trip isn't over 3 mi out")
+        XCTAssertFalse(tripDriven(0, of: 0.1).isDistanceCovered, "not before it has started")
+    }
+
+    func testArrivalNeedsDistanceAndAMinuteStandingStill() {
+        let t0 = Date(timeIntervalSince1970: 0)
+        func s(_ sec: Double, _ kph: Double?) -> TelemetrySample {
+            TelemetrySample(timestamp: t0 + sec, values: kph.map { [.speedKph: $0] } ?? [.packVoltage: 380])
+        }
+        var g = TripArrivalGate()
+        XCTAssertFalse(g.update(s(0, 0), distanceCovered: false))
+        XCTAssertFalse(g.update(s(300, 0), distanceCovered: false), "a long stop midway")
+        XCTAssertFalse(g.update(s(310, 40), distanceCovered: true), "still driving")
+        XCTAssertFalse(g.update(s(320, 0), distanceCovered: true))
+        XCTAssertFalse(g.update(s(365, 0), distanceCovered: true), "red light near the destination")
+        XCTAssertFalse(g.update(s(370, 20), distanceCovered: true))
+        XCTAssertFalse(g.update(s(380, 0), distanceCovered: true), "the minute starts over")
+        XCTAssertFalse(g.update(s(445, nil), distanceCovered: true), "only a fresh speed reading counts")
+        XCTAssertTrue(g.update(s(446, 0), distanceCovered: true))
+    }
 }
